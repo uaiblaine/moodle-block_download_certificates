@@ -104,6 +104,9 @@ Fleet adoption, stages 0, 1a, 1b, 2 and 3 (`docs/fleet-audit-2026-10-21.md`).
   selected state, and the progress dialogue has a plugin class for its tokens (F14).
 - Stage 3: course and cohort names in the pages' menus are formatted without escaping, so the
   template escapes them once.
+- Release zips and GitHub downloads now carry `lang/pt_br`, with every other language in the
+  repository: many sites install straight from GitHub. The package for the Moodle plugins
+  directory stays English-only and is built apart.
 
 ### Fixed
 
