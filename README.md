@@ -129,10 +129,10 @@ personal data; the certificates themselves belong to `tool_certificate` and `mod
 Translations
 ------------
 
-The English strings ship in the package. The Brazilian Portuguese (`lang/pt_br`) and French
-(`lang/fr`) translations are maintained in this repository and reach sites through
-[AMOS](https://lang.moodle.org/), as the plugins directory requires; they are left out of the
-release package.
+The English strings and the Brazilian Portuguese (`lang/pt_br`) and French (`lang/fr`)
+translations are maintained in this repository and ship in its downloads and release zips.
+The package in the Moodle plugins directory carries English only, as the directory requires;
+sites that install from there get the translations through [AMOS](https://lang.moodle.org/).
 
 
 Credits
