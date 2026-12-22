@@ -110,6 +110,10 @@ Fleet adoption, stages 0, 1a, 1b, 2 and 3 (`docs/fleet-audit-2026-10-21.md`).
 
 ### Fixed
 
+- A user with several issues of one Custom certificate got the same PDF for all of them: the file
+  named after one issue's code printed the code, dates and QR code of the issue `mod_customcert`
+  prefers. Each download and ZIP entry now renders its own issue, with `mod_customcert` 5.3.6 or
+  later; earlier releases cannot render a given issue and behave as before.
 - The certificate table showed, searched and sorted by the owners' e-mail for every manager and
   teacher, whatever core's identity rules said. E-mail now follows
   `core_user\fields::get_identity_fields()`: it must be listed in `showuseridentity` and the

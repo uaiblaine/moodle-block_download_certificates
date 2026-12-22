@@ -105,6 +105,70 @@ final class customcert_test extends \advanced_testcase {
     }
 
     /**
+     * Each issue of a user who holds two of one certificate is rendered with its own code.
+     *
+     * Asked for no issue, customcert renders the user's preferred one, so a file named after one code
+     * would print the other. Skipped where the installed customcert cannot be asked for an issue.
+     *
+     * @dataProvider keeplocalcopy_provider
+     * @param int $keeplocalcopy Whether the activity stores the certificates it generates.
+     */
+    public function test_get_content_renders_the_requested_issue(int $keeplocalcopy): void {
+        global $DB;
+
+        $generate = new \ReflectionMethod(\mod_customcert\service\pdf_generation_service::class, 'generate_pdf');
+        if (!in_array('issueid', array_column($generate->getParameters(), 'name'), true)) {
+            $this->markTestSkipped('This mod_customcert release cannot render a given issue.');
+        }
+
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $instance = issue_factory::customcert_instance((int) $course->id, 'Award');
+        $DB->set_field('customcert', 'keeplocalcopy', $keeplocalcopy, ['id' => $instance->id]);
+        issue_factory::customcert_code_element($instance);
+        $codes = [];
+        foreach (['FIRSTCODE1' => 1000, 'SECONDCODE' => 2000] as $code => $timecreated) {
+            $issueid = issue_factory::customcert_issue((int) $instance->id, (int) $user->id, $timecreated, $code);
+            $codes[$issueid] = $code;
+        }
+
+        // The later issue first: with copies kept, it must not become the copy the earlier one is served.
+        foreach (array_reverse($codes, true) as $issueid => $code) {
+            $issue = $this->source->get_issue($issueid);
+            $text = $this->pdf_text($this->source->get_content($issue));
+            $printed = array_values(array_filter($codes, static fn(string $any): bool => str_contains($text, $any)));
+
+            $this->assertSame([$code], $printed);
+            $this->assertStringContainsString($code, $this->source->get_filename($issue));
+        }
+    }
+
+    /**
+     * Whether the activity keeps a copy of the certificates it generates.
+     *
+     * @return array
+     */
+    public static function keeplocalcopy_provider(): array {
+        return ['rendered every time' => [0], 'copies kept' => [1]];
+    }
+
+    /**
+     * The text operators of a PDF's pages, uncompressed.
+     *
+     * @param string $pdf The PDF.
+     * @return string
+     */
+    private function pdf_text(string $pdf): string {
+        preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $pdf, $matches);
+        $text = '';
+        foreach ($matches[1] as $stream) {
+            $content = @gzuncompress($stream);
+            $text .= $content === false ? '' : $content;
+        }
+        return $text;
+    }
+
+    /**
      * A single download is refused outside the scope and served inside it.
      */
     public function test_single_download_scope_check(): void {

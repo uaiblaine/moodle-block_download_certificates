@@ -104,6 +104,10 @@ class customcert extends source {
      * `generate_pdf()` is a deprecated shim that emits a debugging notice; earlier releases only
      * have the template method, whose constructor takes the template record.
      *
+     * A user may hold several issues of one certificate, and customcert renders the one it prefers
+     * unless it is told which. The issue id is passed by position: releases before 5.3.6 have no such
+     * parameter and ignore the extra argument, where a named one would be a fatal error.
+     *
      * @param \stdClass $issue A row in the shared shape.
      * @return \stored_file|string
      * @throws \moodle_exception When the issue has no template or the template renders nothing.
@@ -131,7 +135,9 @@ class customcert extends source {
                 \mod_customcert\template::from_record($template),
                 false,
                 (int) $issue->userid,
-                true
+                true,
+                false,
+                (int) $issue->issueid
             );
         } else {
             $content = (new \mod_customcert\template($template))->generate_pdf(false, (int) $issue->userid, true);
