@@ -1,7 +1,7 @@
 # Mutation spec
 
 Every guard that decides who may see, request or download a certificate is paired with the test
-that must go red when the guard is removed or inverted. `gates.conf` holds 100 gates, one
+that must go red when the guard is removed or inverted. `gates.conf` holds 101 gates, one
 guard each, grouped by file: `scope.php`, the two sources, `repository.php`, `request.php`,
 `filter.php`, `zip_tasks.php`, `zip_builder.php`, `task_storage.php`, the two tasks, the privacy
 provider, the external functions, `block_content.php`, and the plugins directory guidelines
