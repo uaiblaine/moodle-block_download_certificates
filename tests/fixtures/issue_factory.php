@@ -103,6 +103,35 @@ final class issue_factory {
     }
 
     /**
+     * A `code` element on the first page of an activity's template, so the PDF prints its issue's code.
+     *
+     * @param \stdClass $customcert The customcert record.
+     */
+    public static function customcert_code_element(\stdClass $customcert): void {
+        global $DB;
+
+        $pageid = $DB->get_field(
+            'customcert_pages',
+            'id',
+            ['templateid' => $customcert->templateid, 'sequence' => 1],
+            MUST_EXIST
+        );
+        $DB->insert_record('customcert_elements', (object) [
+            'pageid' => $pageid,
+            'element' => 'code',
+            'name' => 'code',
+            'data' => json_encode(['font' => 'helvetica', 'fontsize' => 12, 'colour' => '#000000', 'width' => 0]),
+            'posx' => 10,
+            'posy' => 20,
+            'refpoint' => 0,
+            'alignment' => 'L',
+            'sequence' => 1,
+            'timecreated' => 1000,
+            'timemodified' => 1000,
+        ]);
+    }
+
+    /**
      * A mod_customcert issue row.
      *
      * @param int $customcertid The activity instance.
