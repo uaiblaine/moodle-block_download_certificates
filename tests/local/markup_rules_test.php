@@ -376,6 +376,41 @@ final class markup_rules_test extends \basic_testcase {
     }
 
     /**
+     * The selected download tab takes its text and its background from one pair where Boost makes pills of tabs.
+     *
+     * Bootstrap's `.card-header-tabs .nav-link.active` paints the card's background over the pill's, under the white
+     * text chosen for the pill: white on white on a narrow screen.
+     *
+     * Changes that must make it fail: drop either colour from the rule; take the plugin's class off the tab list.
+     */
+    public function test_the_selected_tab_can_be_read(): void {
+        $lists = 0;
+        foreach ($this->markup_files() as $path) {
+            foreach ($this->code_lines($path) as $number => $line) {
+                if (!preg_match('/class="[^"]*(?<![\w-])card-header-tabs(?![\w-])[^"]*"/', $line, $match)) {
+                    continue;
+                }
+                $lists++;
+                $this->assertMatchesRegularExpression(
+                    '/(?<![\w-])block-download-certificates-tabs(?![\w-])/',
+                    $match[0],
+                    basename($path) . ':' . ($number + 1)
+                );
+            }
+        }
+        $this->assertGreaterThan(0, $lists, 'No tab list found: the check would pass over nothing.');
+
+        // One class more than Bootstrap's three: plugin CSS comes before the theme's, so only specificity wins.
+        $selector = '.block-download-certificates-page .block-download-certificates-tabs .nav-link.active';
+        $rules = array_values(array_filter($this->css_rules(), static fn(array $rule): bool => $rule[0] === $selector));
+        $this->assertCount(1, $rules, 'No rule for the selected tab.');
+        [, $declarations, $atrules] = $rules[0];
+        $this->assertSame(['@media (max-width: 767.98px)'], $atrules, 'The widths where Boost makes pills of tabs.');
+        $this->assertMatchesRegularExpression('/(^|;)\s*color:\s*var\(--bs-nav-tabs-link-active-color\b/', $declarations);
+        $this->assertMatchesRegularExpression('/(^|;)\s*background-color:\s*var\(--bs-nav-tabs-link-active-bg\b/', $declarations);
+    }
+
+    /**
      * Every animation runs only for users who did not ask for reduced motion.
      *
      * Change that must make it fail: move the row animation out of its media query.
