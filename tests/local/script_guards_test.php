@@ -76,7 +76,7 @@ final class script_guards_test extends \advanced_testcase {
 
     /**
      * A teacher's single download reaches a certificate of their course and not one of another
-     * course; the owner reaches their own, and an unknown issue id is reported as not found.
+     * course; the owner reaches their own, and an unknown issue id reads like one out of the scope.
      */
     public function test_single_download_follows_the_scope(): void {
         if (!(new tool_certificate())->is_available()) {
@@ -98,7 +98,7 @@ final class script_guards_test extends \advanced_testcase {
 
         $this->assertSame($ina, $repository->get_issue_for_download($teacherscope, 'tool_certificate', $ina)->issueid);
         $this->assertSame(
-            'accessdenied',
+            'certificatenotfound',
             $this->error_of(fn() => $repository->get_issue_for_download($teacherscope, 'tool_certificate', $inb))
         );
         $this->assertSame(

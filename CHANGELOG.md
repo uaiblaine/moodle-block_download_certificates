@@ -57,7 +57,7 @@ Fleet adoption, stages 0, 1a, 1b, 2 and 3 (`docs/fleet-audit-2026-10-21.md`).
 ### Changed
 
 - One branch per Moodle version: this branch supports Moodle 5.3 only (version range 20261005XX,
-  switch number 2026100499, `$plugin->version` 2026100506).
+  switch number 2026100499, `$plugin->version` 2026100508).
 - Versions follow the per-branch ranges (`$plugin->version` 2026100500, `requires` 4.5,
   `supported` [405, 503]); README documents the switch number for sites coming from upstream.
 - The upgrade steps are replaced by one schema step that brings any upstream schema (legacy table
@@ -110,6 +110,34 @@ Fleet adoption, stages 0, 1a, 1b, 2 and 3 (`docs/fleet-audit-2026-10-21.md`).
 
 ### Fixed
 
+- Somebody logged in as another person inside one course reached that person's certificates of every
+  course, and as a teacher the ones of all their courses. The session now sees that course alone, and
+  neither makes nor reaches a background download, which is built with the person's whole access.
+- The panel pages printed one option per certificate owner, course and cohort of the site. A menu now
+  prints its first 100 options and searches the rest on the server, through the new web service
+  `block_download_certificates_search_menu`, which also says how many certificates each option holds.
+- A background ZIP of generated PDFs (Custom certificate) held up to 500 of them in memory; each is now
+  written beside the archive until it closes. The temporary copies of stored PDFs live there too, so a run
+  that was killed leaves nothing outside its task directory.
+- A background run that wrote its batch and then lost the write of its offset added the same certificates,
+  and the same lines of `errors.txt`, again.
+- Asking for a background download that is still being prepared answers with the same one, and a user may
+  have ten unfinished or ready ones. Any number could be queued.
+- A course ZIP is narrowed only to a group whose members the user may see (their own under separate groups,
+  and by the group's visibility), as the group menu lists them. The certificate search no longer takes a
+  group, which no page sent.
+- A data request finds, exports and erases a person in the background downloads somebody else asked for
+  about them. The export does not say who asked; the erasure removes the archive and leaves the requester a
+  row that says why.
+- Building a ZIP or a PDF no longer makes the user's other pages wait: the session is released after the
+  checks. A failure after that is shown on the page itself.
+- The managers' numbers in the block come from one query, kept for five minutes above 30 certificates; they
+  took four queries over every certificate on each view.
+- A single download answers "certificate not found" for a certificate out of the user's reach, as for one
+  that does not exist, so issue ids cannot be probed.
+- Sorting or paging the certificate table keeps the keyboard focus on the control that was pressed. The
+  table is no longer a live region, which read every row after each search; the count still is. Each download
+  link names its certificate and owner.
 - A user with several issues of one Custom certificate got the same PDF for all of them: the file
   named after one issue's code printed the code, dates and QR code of the issue `mod_customcert`
   prefers. Each download and ZIP entry now renders its own issue, with `mod_customcert` 5.3.6 or

@@ -98,6 +98,11 @@ class create_task extends external_api {
         $filter = request::filter_for_type($params['type'], $params);
         $task = zip_tasks::create(scope::for_user((int) $USER->id), $params['type'], $filter);
 
+        if ($task->reused) {
+            // Nothing new was requested: the first request is logged already.
+            return ['taskid' => (int) $task->id, 'total' => (int) $task->total];
+        }
+
         // The event says what was requested: the cleaned filter's ids, and the days of a range.
         $other = array_filter([
             'courseid' => $filter->courseid,

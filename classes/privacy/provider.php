@@ -27,6 +27,7 @@
 namespace block_download_certificates\privacy;
 
 use block_download_certificates\local\task_storage;
+use block_download_certificates\local\zip_tasks;
 use core_privacy\local\metadata\collection;
 use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\approved_userlist;
@@ -36,7 +37,11 @@ use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
 
 /**
- * Privacy provider: the asynchronous download requests of a user, kept in the user's own context.
+ * Privacy provider: the asynchronous download requests of a user, kept in the user's own context, and
+ * the requests somebody else made for that user's certificates, which name them in their filter.
+ *
+ * A course, cohort or date request names nobody: its archive may hold a person's certificates for the day
+ * it is kept, and nothing in the row says so.
  */
 class provider implements
     \core_privacy\local\metadata\provider,
@@ -67,7 +72,8 @@ class provider implements
     }
 
     /**
-     * Get the contexts holding data of a user: their own user context, when they requested a download.
+     * Get the contexts holding data of a user: their own user context, when they requested a download or
+     * somebody requested their certificates.
      *
      * @param int $userid The user to search for.
      * @return contextlist The contexts with data of the user.
@@ -82,6 +88,9 @@ class provider implements
                 AND EXISTS (SELECT 1 FROM {' . self::TABLE . '} t WHERE t.userid = ctx.instanceid)',
             ['contextlevel' => CONTEXT_USER, 'userid' => $userid]
         );
+        if (self::get_requests_about($userid)) {
+            $contextlist->add_user_context($userid);
+        }
 
         return $contextlist;
     }
@@ -99,7 +108,10 @@ class provider implements
         if ($context->contextlevel !== CONTEXT_USER) {
             return;
         }
-        if ($DB->record_exists(self::TABLE, ['userid' => $context->instanceid])) {
+        if (
+            $DB->record_exists(self::TABLE, ['userid' => $context->instanceid])
+            || self::get_requests_about((int) $context->instanceid)
+        ) {
             $userlist->add_user((int) $context->instanceid);
         }
     }
@@ -110,6 +122,9 @@ class provider implements
      * The generated ZIP archive is not exported: it is a temporary copy, deleted once downloaded or expired,
      * of certificates that the certificate plugins export to their owners. Nor is `filepath`, an upstream
      * column that this plugin leaves empty.
+     *
+     * Of a request somebody else made for the user's certificates, the export says that there was one and
+     * when, never who made it.
      *
      * @param approved_contextlist $contextlist The approved contexts to export for.
      * @return void
@@ -136,6 +151,17 @@ class provider implements
                     get_string('privacy:path:tasks', 'block_download_certificates'),
                     (string) $task->id,
                 ], $data);
+            }
+            foreach (self::get_requests_about((int) $user->id) as $task) {
+                writer::with_context($context)->export_data([
+                    get_string('privacy:path:requestsabout', 'block_download_certificates'),
+                    (string) $task->id,
+                ], (object) [
+                    'type' => $task->type,
+                    'status' => $task->status,
+                    'timecreated' => transform::datetime($task->timecreated),
+                    'timemodified' => transform::datetime($task->timemodified),
+                ]);
             }
         }
     }
@@ -186,12 +212,40 @@ class provider implements
     }
 
     /**
-     * Delete a user's rows and the task directory of each, where its ZIP lives.
+     * The requests other users made for the certificates of a user.
+     *
+     * @param int $userid The certificate owner.
+     * @return \stdClass[] Rows keyed by id.
+     */
+    private static function get_requests_about(int $userid): array {
+        global $DB;
+
+        // The filter is JSON in a text column: the database narrows, the decoded value decides.
+        $tasks = $DB->get_records_select(
+            self::TABLE,
+            'type = :type AND userid <> :requester AND ' . $DB->sql_like('params', ':params'),
+            ['type' => 'user', 'requester' => $userid, 'params' => '%"userid":' . $userid . '%'],
+            'id ASC'
+        );
+        return array_filter($tasks, static function (\stdClass $task) use ($userid): bool {
+            $params = json_decode((string) $task->params, true);
+            return is_array($params) && (int) ($params['userid'] ?? 0) === $userid;
+        });
+    }
+
+    /**
+     * Delete a user's rows and the task directory of each, where its ZIP lives, and take the user out of
+     * the requests somebody else made for their certificates.
+     *
+     * Such a request keeps its row, which is its requester's data: its archive goes, its filter is cleared
+     * and it fails with a reason the requester can read. When the row's lock is not had in time the row
+     * goes too, since the erasure cannot wait.
+     *
      *
      * The directory follows from the row id; the stored `filepath` is data, not a trusted location,
      * and is never deleted.
      *
-     * @param int $userid The requester.
+     * @param int $userid The user.
      * @return void
      */
     private static function delete_tasks(int $userid): void {
@@ -201,5 +255,15 @@ class provider implements
             task_storage::delete((int) $taskid);
         }
         $DB->delete_records(self::TABLE, ['userid' => $userid]);
+
+        foreach (array_keys(self::get_requests_about($userid)) as $taskid) {
+            $failed = zip_tasks::fail((int) $taskid, 'taskerror_erased');
+            task_storage::delete((int) $taskid);
+            if ($failed) {
+                $DB->set_field(self::TABLE, 'params', null, ['id' => $taskid]);
+            } else {
+                $DB->delete_records(self::TABLE, ['id' => $taskid]);
+            }
+        }
     }
 }

@@ -466,4 +466,55 @@ final class scope_test extends \advanced_testcase {
         // Only the student is in the teacher's scope and in their own.
         $this->assertSame(1, (int) $count);
     }
+
+    /**
+     * Logged in as somebody inside a course, the session reaches that course alone: neither the person's
+     * other courses nor their own certificates elsewhere. Their own session, a login-as of the whole site
+     * and the scope built from cron stay whole.
+     */
+    public function test_a_course_login_as_is_confined_to_the_course(): void {
+        $coursea = $this->course();
+        $courseb = $this->course();
+        $lecturer = $this->enrolled($coursea, 'editingteacher');
+        $this->getDataGenerator()->enrol_user($lecturer->id, $courseb->id, 'editingteacher');
+        $studenta = (int) $this->enrolled($coursea, 'student')->id;
+        $studentb = (int) $this->enrolled($courseb, 'student')->id;
+        $userid = (int) $lecturer->id;
+        $a = (int) $coursea->id;
+        $b = (int) $courseb->id;
+
+        $whole = function () use ($userid, $studenta, $studentb, $a, $b): void {
+            $scope = scope::for_user($userid);
+            $this->assertEqualsCanonicalizing([$a, $b], $scope->get_course_ids());
+            $this->assertTrue($scope->can_see($studenta, $a));
+            $this->assertTrue($scope->can_see($studentb, $b));
+            $this->assertTrue($scope->can_see($userid, $b));
+            $this->assertTrue($scope->can_see($userid, 0));
+        };
+        $this->setUser($lecturer);
+        $whole();
+
+        $this->setAdminUser();
+        \core\session\manager::loginas($userid, \context_course::instance($a));
+        $this->assertSame($a, scope::loginas_course());
+        $scope = scope::for_user($userid);
+        $this->assertSame([$a], $scope->get_course_ids());
+        $this->assertTrue($scope->can_see($studenta, $a));
+        $this->assertTrue($scope->can_see($userid, $a));
+        $this->assertFalse($scope->can_see($studentb, $b));
+        $this->assertFalse($scope->can_see($userid, $b));
+        $this->assertFalse($scope->can_see($userid, 0));
+        // A page narrowed to the other course shows nothing of it.
+        $this->assertFalse(scope::for_user($userid, $b)->can_see($studentb, $b));
+        $this->assertSame([], scope::for_user($userid, $b)->get_course_ids());
+
+        $this->setAdminUser();
+        \core\session\manager::loginas($userid, \context_system::instance());
+        $this->assertTrue(\core\session\manager::is_loggedinas());
+        $whole();
+
+        // Cron runs as somebody else.
+        $this->setAdminUser();
+        $whole();
+    }
 }

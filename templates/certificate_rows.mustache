@@ -24,6 +24,7 @@
     Data attributes required for JS:
     * data-sort - The sort key a header button sets.
     * data-page - The page, from 0, a pager button opens.
+    * data-pager - Which arrow of the pager a button is, previous or next: its page changes with each load.
 
     Context variables required for this template:
     * hasrows - Whether the page holds rows.
@@ -31,7 +32,8 @@
     * emptymessage - The text shown when it holds none.
     * columns - For each sortable column (firstname, email, coursename, templatename, type,
       timecreated): ariasort (ascending, descending or none) and icon (a Font Awesome class).
-    * rows - The rows: fullname, email, coursename, templatename, typename, datecreated, downloadurl.
+    * rows - The rows: fullname, email, coursename, templatename, typename, datecreated, downloadurl,
+      downloadlabel (the certificate and its owner, plain text).
     * pagination - haspages; previous and next, each with page and disabled; pages, each with page,
       label, active and ellipsis.
 
@@ -56,7 +58,8 @@
                 "templatename": "Certificate of completion",
                 "typename": "Course certificate",
                 "datecreated": "Tuesday, 20 October 2026, 10:00 AM",
-                "downloadurl": "https://example.com/blocks/download_certificates/download_precise.php?type=customcert&issueid=1"
+                "downloadurl": "https://example.com/blocks/download_certificates/download_precise.php?type=customcert&issueid=1",
+                "downloadlabel": "Download Certificate of completion of Ada Lovelace"
             }
         ],
         "pagination": {
@@ -125,7 +128,7 @@
                 <td><small>{{datecreated}}</small></td>
                 <td class="text-center">
                     <a href="{{downloadurl}}" class="btn btn-sm btn-outline-primary"
-                       aria-label="{{#str}}download_certificate, block_download_certificates{{/str}}"
+                       aria-label="{{downloadlabel}}"
                        title="{{#str}}download_certificate, block_download_certificates{{/str}}">
                         <i class="fa fa-download" aria-hidden="true"></i>
                     </a>
@@ -147,7 +150,7 @@
     <ul class="pagination pagination-sm justify-content-center my-3">
         {{#pagination.previous}}
         <li class="page-item{{#disabled}} disabled{{/disabled}}">
-            <button type="button" class="page-link" data-page="{{page}}" aria-label="{{#str}}previous, core{{/str}}"
+            <button type="button" class="page-link" data-page="{{page}}" data-pager="previous" aria-label="{{#str}}previous, core{{/str}}"
                 {{#disabled}}disabled{{/disabled}}>
                 <i class="fa fa-chevron-left" aria-hidden="true"></i>
             </button>
@@ -165,7 +168,7 @@
         {{/pagination.pages}}
         {{#pagination.next}}
         <li class="page-item{{#disabled}} disabled{{/disabled}}">
-            <button type="button" class="page-link" data-page="{{page}}" aria-label="{{#str}}next, core{{/str}}"
+            <button type="button" class="page-link" data-page="{{page}}" data-pager="next" aria-label="{{#str}}next, core{{/str}}"
                 {{#disabled}}disabled{{/disabled}}>
                 <i class="fa fa-chevron-right" aria-hidden="true"></i>
             </button>

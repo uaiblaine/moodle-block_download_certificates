@@ -363,6 +363,7 @@ final class request_test extends \advanced_testcase {
         $this->assertSame('Gold & "Silver"', $row['templatename']);
         $this->assertSame('CODE1', $row['code']);
         $this->assertSame(1000, $row['timecreated']);
+        $this->assertSame('Download Gold & "Silver" of Ada & Co Lovelace', $row['downloadlabel']);
         $url = new \moodle_url($row['downloadurl']);
         $this->assertStringEndsWith('/blocks/download_certificates/download_precise.php', $url->get_path(false));
         $this->assertSame(['type' => 'tool_certificate', 'issueid' => (string) $issueid], $url->params());
@@ -513,5 +514,73 @@ final class request_test extends \advanced_testcase {
         $_GET = [];
         $_POST = ['sesskey' => sesskey()];
         $this->assertNull($refused());
+    }
+
+    /**
+     * A course request is narrowed only to a group whose members the user may see: one of their own under
+     * separate groups, and one whose membership is not hidden from them. The menu lists the same groups, and
+     * the answer does not depend on who runs the code, since the background task asks it from cron.
+     */
+    public function test_a_group_must_be_one_the_user_may_see(): void {
+        global $DB;
+
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $separate = $gen->create_course(['groupmode' => SEPARATEGROUPS]);
+        $other = $gen->create_course();
+        $teacher = $this->enrolled($course, 'teacher');
+        $gen->enrol_user($teacher->id, $separate->id, 'teacher');
+        $groups = [];
+        $visibilities = [
+            'ALL' => GROUPS_VISIBILITY_ALL,
+            'MEMBERS' => GROUPS_VISIBILITY_MEMBERS,
+            'MINE' => GROUPS_VISIBILITY_MEMBERS,
+            'OWN' => GROUPS_VISIBILITY_OWN,
+            'NONE' => GROUPS_VISIBILITY_NONE,
+        ];
+        foreach ($visibilities as $name => $visibility) {
+            $groups[$name] = (int) $gen->create_group(
+                ['courseid' => $course->id, 'name' => $name, 'visibility' => $visibility, 'participation' => 0]
+            )->id;
+        }
+        foreach (['MINE', 'OWN', 'NONE'] as $name) {
+            $gen->create_group_member(['groupid' => $groups[$name], 'userid' => $teacher->id]);
+        }
+        $mine = (int) $gen->create_group(['courseid' => $separate->id])->id;
+        $theirs = (int) $gen->create_group(['courseid' => $separate->id])->id;
+        $gen->create_group_member(['groupid' => $mine, 'userid' => $teacher->id]);
+        $foreign = (int) $gen->create_group(['courseid' => $other->id])->id;
+        // The default teacher role sees hidden groups.
+        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'teacher']);
+        assign_capability('moodle/course:viewhiddengroups', CAP_PROHIBIT, $roleid, \context_system::instance()->id, true);
+        accesslib_clear_all_caches_for_unit_testing();
+
+        $check = fn(\stdClass $in, int $groupid, \stdClass $user): ?string => $this->error_of(fn() => request::check_zip(
+            scope::for_user((int) $user->id),
+            'course',
+            new filter(courseid: (int) $in->id, groupid: $groupid)
+        ));
+        foreach ([$teacher, get_admin()] as $runner) {
+            $this->setUser($runner);
+            foreach ($groups as $name => $groupid) {
+                $expected = in_array($name, ['ALL', 'MINE'], true) ? null : 'accessdenied';
+                $this->assertSame($expected, $check($course, $groupid, $teacher), $name);
+            }
+            $this->assertNull($check($separate, $mine, $teacher));
+            $this->assertSame('accessdenied', $check($separate, $theirs, $teacher));
+            // A group of another course, and one that does not exist.
+            $this->assertSame('accessdenied', $check($course, $foreign, $teacher));
+            $this->assertSame('accessdenied', $check($course, $foreign + 1000, $teacher));
+            $this->assertSame(
+                ['ALL', 'MINE'],
+                array_column(request::course_groups(scope::for_user((int) $teacher->id), (int) $course->id), 'name')
+            );
+        }
+
+        // Control: whoever may see hidden groups uses them all.
+        $manager = $this->user_with(['block/download_certificates:manage', 'moodle/course:viewhiddengroups']);
+        foreach ($groups as $name => $groupid) {
+            $this->assertNull($check($course, $groupid, $manager), $name);
+        }
     }
 }

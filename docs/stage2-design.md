@@ -45,8 +45,8 @@ with the sesskey in the body; the JavaScript submits a form to a hidden iframe.
 - `certificate_table.js`: `core/ajax` calls to `search_certificates` and `get_groups`; rows rendered
   by a new template `block_download_certificates/certificate_rows` through `core/templates`
   (example context with non-empty rows); every label through `core/str` `getStrings`; sortable
-  headers are `<button>`s with `aria-sort` on the `<th>`; the result count and the table container
-  are `aria-live="polite"`; a monotonically increasing request id drops stale responses; no
+  headers are `<button>`s with `aria-sort` on the `<th>`; the result count is `aria-live="polite"`
+  (the table container was too until December 2026: it read up to 200 rows after each search); a monotonically increasing request id drops stale responses; no
   `innerHTML` with server data.
 - `async_download.js`: intercepts the ZIP forms marked `data-async-threshold` (the teacher's course
   form included, F15) when the count is above `download::SYNC_LIMIT` (exactly that many are built at once); `create_task` and

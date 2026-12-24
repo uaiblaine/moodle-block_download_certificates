@@ -24,11 +24,13 @@
     Data attributes required for JS (async_download.js):
     * data-download-type, data-cert-count, data-async-threshold - The background download marks.
     * data-count - On a menu option, the certificates it holds, copied onto the form when chosen.
+    * data-menu, data-more (certificate_table.js, menu_search.js) - The menu's name, and that it has more
+      options than the page prints: the rest is searched on the server.
 
     Context variables required for this template:
     * tabs - The tabs: id, icon, label, help, active, range (url, sesskey, count, threshold,
       buttonlabel, or false), menu (url, sesskey, threshold, type, action, selectid, name,
-      selectlabel, placeholder, options (value, text, count), groups, buttonlabel, or false).
+      selectlabel, placeholder, options (value, text, count), more, groups, buttonlabel, or false).
 
     Example context (json):
     {
@@ -68,6 +70,7 @@
                     "options": [
                         {"value": 7, "text": "Analytical engines", "count": 12}
                     ],
+                    "more": true,
                     "groups": true,
                     "buttonlabel": "Download Course Certificates"
                 }
@@ -119,7 +122,7 @@
                 <input type="hidden" name="sesskey" value="{{sesskey}}">
                 <div class="block-download-certificates-menu">
                     <label for="{{selectid}}" class="visually-hidden">{{selectlabel}}</label>
-                    <select id="{{selectid}}" name="{{name}}" class="form-select" required>
+                    <select id="{{selectid}}" name="{{name}}" class="form-select" data-menu="{{type}}"{{#more}} data-more="1"{{/more}} required>
                         <option value="">{{placeholder}}</option>
                         {{#options}}
                         <option value="{{value}}" data-count="{{count}}">{{text}} ({{count}} {{#str}}certificates, block_download_certificates{{/str}})</option>

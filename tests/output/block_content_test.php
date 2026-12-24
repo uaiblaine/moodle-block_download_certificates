@@ -16,6 +16,7 @@
 
 namespace block_download_certificates\output;
 
+use block_download_certificates\local\download;
 use block_download_certificates\local\source\issue_factory;
 use block_download_certificates\local\source\tool_certificate;
 
@@ -420,5 +421,46 @@ final class block_content_test extends \advanced_testcase {
         $this->assertSame(0, $data['personal']['count']);
         $this->assertFalse($data['personal']['zip']);
         $this->assertSame(get_string('no_certificates_profile', 'block_download_certificates'), $data['personal']['empty']);
+    }
+
+    /**
+     * Above the threshold of the background download a manager's numbers are kept for a few minutes, one
+     * entry for the site and one per course; at or below it they are counted again each time, since the
+     * total decides whether the page or the background builds the ZIP.
+     */
+    public function test_manager_numbers_are_cached_above_the_threshold(): void {
+        global $DB;
+
+        $this->create_site(true);
+        $this->setUser($this->manager);
+        $template = (int) $DB->get_field('tool_certificate_issues', 'templateid', ['id' => $this->issues['a1']]);
+        $issue = fn(int $courseid, string $code) => issue_factory::tool_certificate_issue(
+            $template,
+            (int) $this->bob->id,
+            $courseid,
+            time() - 30 * DAYSECS,
+            $code
+        );
+        $a = (int) $this->coursea->id;
+        $b = (int) $this->courseb->id;
+
+        $this->assertSame(3, $this->stat($this->export($this->dashboard())['manager'], 'total'));
+        for ($i = 4; $i <= download::SYNC_LIMIT; $i++) {
+            $issue($b, 'B' . $i);
+        }
+        $this->assertSame(download::SYNC_LIMIT, $this->stat($this->export($this->dashboard())['manager'], 'total'));
+        $issue($b, 'LAST');
+        $manager = $this->export($this->dashboard())['manager'];
+        $this->assertSame(download::SYNC_LIMIT + 1, $this->stat($manager, 'total'));
+        $this->assertSame(2, $this->stat($manager, 'courses'));
+        $this->assertSame(3, $this->stat($manager, 'recent_7days'));
+
+        // Kept now: a new certificate shows once the entry is gone.
+        $issue($a, 'NEW');
+        $manager = $this->export($this->dashboard())['manager'];
+        $this->assertSame(download::SYNC_LIMIT + 1, $this->stat($manager, 'total'));
+        $this->assertSame(2, $this->stat($this->export($this->course_page($this->coursea))['manager'], 'total'));
+        \core_cache\cache::make('block_download_certificates', 'managersummary')->purge();
+        $this->assertSame(download::SYNC_LIMIT + 2, $this->stat($this->export($this->dashboard())['manager'], 'total'));
     }
 }
