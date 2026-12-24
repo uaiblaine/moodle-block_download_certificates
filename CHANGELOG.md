@@ -110,6 +110,11 @@ Fleet adoption, stages 0, 1a, 1b, 2 and 3 (`docs/fleet-audit-2026-10-21.md`).
 
 ### Fixed
 
+- A background ZIP that downloaded correctly ended in "This download has expired. Request it again." in
+  red. It now says that the archive was sent to the browser; an archive that is really gone keeps the old
+  text. Two downloads on one page no longer share a hidden frame, where one could cancel the other.
+- Asking again for a background download the page already follows polled it twice, and one of the two
+  reported it as expired. The new dialogue now shows the download already followed, with one banner.
 - Somebody logged in as another person inside one course reached that person's certificates of every
   course, and as a teacher the ones of all their courses. The session now sees that course alone, and
   neither makes nor reaches a background download, which is built with the person's whole access.

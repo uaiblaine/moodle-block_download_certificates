@@ -32,6 +32,7 @@ $string['async_can_close'] = 'You can close this window and continue browsing. T
 $string['async_download'] = 'Download';
 $string['async_expired'] = 'This download has expired. Request it again.';
 $string['async_generating'] = 'Generating ZIP archive';
+$string['async_handed_over'] = 'Your ZIP archive was sent to your browser.';
 $string['async_polling_stopped'] = 'The progress of this download can no longer be followed here; the archive keeps being prepared. Reload the page later to check on it.';
 $string['async_preparing'] = 'Preparing your download...';
 $string['async_processing'] = 'Processing certificates...';
