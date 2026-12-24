@@ -134,6 +134,9 @@ class generate_zip extends \core\task\adhoc_task {
             if ($this->lost_write($taskid, $moved)) {
                 return;
             }
+        } else {
+            // A batch whose archive was written and whose offset was not is already in the archive.
+            $offset = max($offset, task_storage::read_progress($taskid));
         }
 
         $refs = task_storage::read_refs($taskid);
@@ -149,12 +152,21 @@ class generate_zip extends \core\task\adhoc_task {
             }
         };
         // The scope is checked again for each issue: the frozen list may be older than a membership change.
-        $errors = (new zip_builder($repository->get_sources()))->build($batch, $zippath, $progress, $scope);
-        if ($errors) {
-            mtrace("Certificate ZIP task {$taskid}: " . count($errors) . ' certificates could not be added.');
+        $added = $offset + count($batch);
+        if ($batch) {
+            $errors = (new zip_builder($repository->get_sources()))->build(
+                $batch,
+                $zippath,
+                $progress,
+                $scope,
+                static fn(string $signature) => task_storage::write_progress($taskid, $added, $signature)
+            );
+            if ($errors) {
+                mtrace("Certificate ZIP task {$taskid}: " . count($errors) . ' certificates could not be added.');
+            }
         }
 
-        $offset += count($batch);
+        $offset = $added;
         if ($offset < $total) {
             $moved = zip_tasks::update_if_status($taskid, zip_tasks::STATUS_PROCESSING, [
                 'progress' => $offset,

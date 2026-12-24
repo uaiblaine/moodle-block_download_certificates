@@ -268,4 +268,99 @@ final class provider_test extends \core_privacy\tests\provider_testcase {
         $this->assertFileExists($outside);
         unlink($outside);
     }
+
+    /**
+     * Insert a request somebody made for one user's certificates.
+     *
+     * @param int $requester Who asked.
+     * @param int $subject Whose certificates.
+     * @param string $status The row's status.
+     * @return int The new row id.
+     */
+    private function add_request_about(int $requester, int $subject, string $status = 'ready'): int {
+        global $DB;
+
+        $taskid = $this->add_task($requester);
+        $params = json_encode((new \block_download_certificates\local\filter(userid: $subject))->to_array());
+        $DB->update_record(self::TABLE, (object) [
+            'id' => $taskid,
+            'type' => 'user',
+            'status' => $status,
+            'params' => $params,
+        ]);
+        return $taskid;
+    }
+
+    /**
+     * A person whose certificates somebody else requested is found, told of the request without its author,
+     * and taken out of it on erasure; a person whose id only begins the same way is not touched.
+     *
+     * @return void
+     */
+    public function test_a_request_about_somebody_is_theirs_too(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $manager = $this->getDataGenerator()->create_user(['firstname' => 'Morgana']);
+        $subject = $this->getDataGenerator()->create_user();
+        $userid = (int) $subject->id;
+        $context = \context_user::instance($userid);
+        $about = $this->add_request_about((int) $manager->id, $userid);
+        $archive = $this->add_file($about);
+        $longer = $this->add_request_about((int) $manager->id, (int) ($userid . '0'));
+        $course = $this->add_task((int) $manager->id);
+
+        $this->assertSame(
+            [$context->id],
+            array_map('intval', provider::get_contexts_for_userid($userid)->get_contextids())
+        );
+        $list = new userlist($context, 'block_download_certificates');
+        provider::get_users_in_context($list);
+        $this->assertSame([$userid], array_map('intval', $list->get_userids()));
+
+        provider::export_user_data(new approved_contextlist($subject, 'block_download_certificates', [$context->id]));
+        $data = writer::with_context($context)->get_data([
+            get_string('privacy:path:requestsabout', 'block_download_certificates'),
+            (string) $about,
+        ]);
+        $this->assertSame('user', $data->type);
+        $this->assertSame(['type', 'status', 'timecreated', 'timemodified'], array_keys((array) $data));
+
+        provider::delete_data_for_user(new approved_contextlist($subject, 'block_download_certificates', [$context->id]));
+
+        $row = $DB->get_record(self::TABLE, ['id' => $about], '*', MUST_EXIST);
+        $this->assertSame('failed', $row->status);
+        $this->assertSame('taskerror_erased', $row->error);
+        $this->assertNull($row->params);
+        $this->assertEquals($manager->id, $row->userid);
+        $this->assertFileDoesNotExist($archive);
+        $this->assertCount(0, provider::get_contexts_for_userid($userid)->get_contextids());
+        foreach ([$longer, $course] as $other) {
+            $this->assertSame('ready', $DB->get_field(self::TABLE, 'status', ['id' => $other], MUST_EXIST));
+            $this->assertNotNull($DB->get_field(self::TABLE, 'params', ['id' => $other], MUST_EXIST));
+        }
+    }
+
+    /**
+     * An erasure that cannot lock a request about the person removes its row: it does not wait.
+     *
+     * @return void
+     */
+    public function test_an_erasure_does_not_wait_for_a_locked_request(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $manager = $this->getDataGenerator()->create_user();
+        $subject = $this->getDataGenerator()->create_user();
+        $about = $this->add_request_about((int) $manager->id, (int) $subject->id, 'processing');
+        $archive = $this->add_file($about);
+
+        \block_download_certificates\local\zip_tasks::set_unavailable_locks([$about]);
+        try {
+            provider::delete_data_for_all_users_in_context(\context_user::instance($subject->id));
+        } finally {
+            \block_download_certificates\local\zip_tasks::set_unavailable_locks([]);
+        }
+
+        $this->assertFalse($DB->record_exists(self::TABLE, ['id' => $about]));
+        $this->assertFileDoesNotExist($archive);
+    }
 }

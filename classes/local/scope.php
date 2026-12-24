@@ -36,7 +36,8 @@ namespace block_download_certificates\local;
  *   under separate groups without `moodle/site:accessallgroups`, only those who share one of the
  *   user's groups (in the course's default grouping) in that course.
  * The optional course and profile user narrow every rule above, the user's own certificates
- * included.
+ * included. So does a "Log in as" started inside a course, which core confines to that course: its
+ * session user is seen through that course alone ({@see self::loginas_course()}).
  *
  * Participants stay in SQL so that a large course never becomes a placeholder list (PostgreSQL
  * stops at 65535 placeholders); only the user's courses and groups are listed.
@@ -58,6 +59,9 @@ final class scope {
     /** @var int|null The course every rule is narrowed to. */
     private ?int $courseid;
 
+    /** @var int|null The course a "Log in as" confines the scope to, besides the course narrowing. */
+    private ?int $loginascourseid;
+
     /** @var int|null The certificate owner every rule is narrowed to. */
     private ?int $profileuserid;
 
@@ -75,8 +79,17 @@ final class scope {
      * @param int|null $courseid The course narrowing.
      * @param int|null $profileuserid The certificate owner narrowing.
      * @param array $courses Course id => null or group ids, as {@see self::$courses}.
+     * @param int|null $loginascourseid The course a "Log in as" confines the scope to.
      */
-    private function __construct(int $userid, bool $manager, ?int $courseid, ?int $profileuserid, array $courses) {
+    private function __construct(
+        int $userid,
+        bool $manager,
+        ?int $courseid,
+        ?int $profileuserid,
+        array $courses,
+        ?int $loginascourseid
+    ) {
+        $this->loginascourseid = $loginascourseid;
         $this->userid = $userid;
         $this->manager = $manager;
         $this->courseid = $courseid;
@@ -93,13 +106,34 @@ final class scope {
      * @return self
      */
     public static function for_user(int $userid, ?int $courseid = null, ?int $profileuserid = null): self {
+        global $USER;
+
+        $loginascourseid = $userid === (int) $USER->id ? self::loginas_course() : null;
         $courseid = $courseid ?: null;
         $profileuserid = $profileuserid ?: null;
 
         $manager = has_capability('block/download_certificates:manage', \context_system::instance(), $userid);
         $courses = $manager ? [] : self::load_courses($userid, $courseid);
+        if ($loginascourseid !== null) {
+            $courses = array_intersect_key($courses, [$loginascourseid => true]);
+        }
 
-        return new self($userid, $manager, $courseid, $profileuserid, $courses);
+        return new self($userid, $manager, $courseid, $profileuserid, $courses, $loginascourseid);
+    }
+
+    /**
+     * The course the current session is confined to, when it is a "Log in as" started inside one.
+     *
+     * Core refuses such a session every capability outside the course and every other course page, but
+     * neither the enrolments nor the capability list this scope reads, nor the user's own certificates.
+     *
+     * @return int|null Null for the user's own session and for a "Log in as" of the whole site.
+     */
+    public static function loginas_course(): ?int {
+        global $USER;
+
+        $context = \core\session\manager::is_loggedinas() ? ($USER->loginascontext ?? null) : null;
+        return $context instanceof \context_course ? (int) $context->instanceid : null;
     }
 
     /**
@@ -214,6 +248,16 @@ final class scope {
     }
 
     /**
+     * The groups the user is kept to in one of their courses.
+     *
+     * @param int $courseid A course of {@see self::get_course_ids()}, or any course for a manager.
+     * @return int[]|null Group ids, or null when no group rule applies there.
+     */
+    public function get_group_ids(int $courseid): ?array {
+        return $this->courses[$courseid] ?? null;
+    }
+
+    /**
      * Whether the scope reaches anybody's certificates besides the user's own.
      *
      * False for a teacher whose only courses are under separate groups with no group of theirs.
@@ -283,6 +327,10 @@ final class scope {
         if ($this->courseid !== null) {
             $conditions[] = "{$courseidcol} = :{$p}course";
             $params[$p . 'course'] = $this->courseid;
+        }
+        if ($this->loginascourseid !== null) {
+            $conditions[] = "{$courseidcol} = :{$p}loginas";
+            $params[$p . 'loginas'] = $this->loginascourseid;
         }
         if ($this->profileuserid !== null) {
             $conditions[] = "{$useridcol} = :{$p}profileuser";

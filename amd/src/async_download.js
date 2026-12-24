@@ -35,6 +35,7 @@ import ModalEvents from 'core/modal_events';
 import Notification from 'core/notification';
 import Templates from 'core/templates';
 import {getStrings} from 'core/str';
+import {getCount} from 'block_download_certificates/menu_search';
 
 const COMPONENT = 'block_download_certificates';
 const TEMPLATE = 'block_download_certificates/task_progress';
@@ -643,11 +644,13 @@ const onChange = (event) => {
     }
     const marker = markerOf(select.form);
     const option = select.selectedOptions[0];
-    // Only the main menu's options carry a count; a group narrows the course count, never widens it.
-    if (!marker || !option || option.dataset.count === undefined) {
+    // Only the main menu's options carry a count, or had one in the search that found them; a group
+    // narrows the course count, never widens it.
+    const count = option ? option.dataset.count ?? getCount(select.dataset.menu, option.value) : undefined;
+    if (!marker || count === undefined) {
         return;
     }
-    marker.dataset.certCount = option.dataset.count;
+    marker.dataset.certCount = String(count);
 };
 
 /**

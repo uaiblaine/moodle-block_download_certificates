@@ -166,8 +166,6 @@ final class zip_builder_test extends \advanced_testcase {
      * A stored file goes into the archive through a temporary copy, removed once the archive closes.
      */
     public function test_stored_file_added_through_temporary_copy(): void {
-        global $CFG;
-
         $fs = get_file_storage();
         $this->source->add_issue(1, 'stored.pdf');
         $this->source->stored[1] = $fs->create_file_from_string([
@@ -183,8 +181,7 @@ final class zip_builder_test extends \advanced_testcase {
 
         $this->assertSame([], $errors);
         $this->assertSame(['fake/stored.pdf' => '%PDF-stored'], $this->entries());
-        $partsdir = $CFG->tempdir . '/block_download_certificates/parts';
-        $this->assertSame([], is_dir($partsdir) ? array_values(array_diff(scandir($partsdir), ['.', '..'])) : []);
+        $this->assertSame(['test.zip'], array_values(array_diff(scandir(dirname($this->zippath)), ['.', '..'])));
     }
 
     /**
@@ -195,5 +192,66 @@ final class zip_builder_test extends \advanced_testcase {
 
         $this->expectException(\coding_exception::class);
         (new zip_builder(['fake' => $this->source]))->add($this->source, $issue);
+    }
+
+    /**
+     * A generated PDF is written beside the archive and added by path: the PDFs of a batch are never all in
+     * memory, and nothing stays beside the archive, not even what a killed run left there.
+     */
+    public function test_generated_pdfs_do_not_pile_up_in_memory(): void {
+        $source = new class extends fake_source {
+            /** @var int Bytes of each PDF. */
+            public const SIZE = 1024 * 1024;
+
+            /**
+             * A PDF of its own for each issue, made when it is asked for.
+             *
+             * @param \stdClass $issue The issue.
+             * @return \stored_file|string
+             */
+            public function get_content(\stdClass $issue): \stored_file|string {
+                return str_repeat(chr(65 + $issue->issueid), self::SIZE);
+            }
+        };
+        $directory = dirname($this->zippath);
+        file_put_contents($directory . '/pdf_99', 'left by a killed run');
+        $builder = new zip_builder(['fake' => $source]);
+        $builder->open($this->zippath);
+        $this->assertFileDoesNotExist($directory . '/pdf_99');
+
+        $before = memory_get_usage();
+        for ($i = 1; $i <= 12; $i++) {
+            $builder->add($source, $source->add_issue($i, "certificate{$i}.pdf"));
+        }
+        $this->assertLessThan(2 * $source::SIZE, memory_get_usage() - $before);
+        $builder->close();
+
+        $entries = $this->entries();
+        $this->assertCount(12, $entries);
+        $this->assertSame(str_repeat('B', $source::SIZE), $entries['fake/certificate1.pdf']);
+        $this->assertSame(['test.zip'], array_values(array_diff(scandir($directory), ['.', '..'])));
+    }
+
+    /**
+     * The signature a build announces before it writes the archive is the one the written archive has,
+     * whether the build added entries, error lines or both.
+     */
+    public function test_the_announced_signature_is_the_written_one(): void {
+        $this->source->add_issue(1, 'one.pdf');
+        $this->source->add_issue(2, 'two.pdf');
+        $builder = new zip_builder(['fake' => $this->source]);
+        $this->assertSame('', zip_builder::get_signature($this->zippath));
+
+        $seen = [];
+        foreach ([[['fake', 1]], [['fake', 8]], [['fake', 9]], [['fake', 2], ['fake', 10]]] as $refs) {
+            $announced = '';
+            $builder->build($refs, $this->zippath, null, null, function (string $signature) use (&$announced): void {
+                $announced = $signature;
+            });
+            $this->assertSame($announced, zip_builder::get_signature($this->zippath));
+            $seen[] = $announced;
+        }
+        // Every build changes it, the ones that added a line of errors.txt only included.
+        $this->assertCount(4, array_unique($seen));
     }
 }

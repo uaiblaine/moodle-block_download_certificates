@@ -26,6 +26,7 @@ namespace block_download_certificates\output;
 
 use block_download_certificates\local\download;
 use block_download_certificates\local\filter;
+use block_download_certificates\local\menu;
 use block_download_certificates\local\repository;
 use block_download_certificates\local\scope;
 
@@ -33,8 +34,8 @@ use block_download_certificates\local\scope;
  * Builds the contexts of `main_page` (index.php) and `teacher_page` (index_teacher.php), which
  * share the partials `page_header`, `filter_bar`, `table_card` and `search_bar`.
  *
- * The menus list what the scope reaches; the ZIP pages and web services check the same scope again,
- * so a menu is a convenience, never the guard.
+ * The menus list what the scope reaches, at most {@see menu::LIMIT} options each; the ZIP pages and web
+ * services check the same scope again, so a menu is a convenience, never the guard.
  *
  * @package   block_download_certificates
  * @copyright 2026 Anderson Blaine
@@ -58,18 +59,12 @@ final class panel_page {
         $total = $repository->count($scope, new filter());
 
         $tabs = [self::range_tab($total)];
-        $courses = [];
-        foreach ($repository->get_courses($scope) as $course) {
-            $courses[] = ['value' => $course->id, 'text' => $course->name, 'count' => $course->total];
-        }
-        if ($courses) {
+        $courses = menu::get_options($scope, $repository, 'course');
+        if ($courses['options']) {
             $tabs[] = self::course_tab($courses, false);
         }
-        $cohorts = [];
-        foreach ($repository->get_cohorts($scope) as $cohort) {
-            $cohorts[] = ['value' => $cohort->id, 'text' => $cohort->name, 'count' => $cohort->total];
-        }
-        if ($cohorts) {
+        $cohorts = menu::get_options($scope, $repository, 'cohort');
+        if ($cohorts['options']) {
             $tabs[] = self::menu_tab(
                 'cohort',
                 'fa-users',
@@ -124,17 +119,9 @@ final class panel_page {
     public static function teacher(scope $scope, repository $repository): array {
         $total = $repository->count($scope, new filter());
 
-        // The course menu offers the courses a course ZIP may be requested for, not every course
-        // where the teacher holds a certificate of their own.
-        $teachercourses = array_flip($scope->get_course_ids());
-        $courses = [];
-        foreach ($repository->get_courses($scope) as $course) {
-            if (isset($teachercourses[$course->id])) {
-                $courses[] = ['value' => $course->id, 'text' => $course->name, 'count' => $course->total];
-            }
-        }
+        $courses = menu::get_options($scope, $repository, 'course');
         $tabs = [];
-        if ($courses) {
+        if ($courses['options']) {
             $tabs[] = self::course_tab($courses, true);
         }
         if ($usertab = self::user_tab($repository, $scope)) {
@@ -239,11 +226,11 @@ final class panel_page {
     /**
      * The course tab.
      *
-     * @param array $options The courses, as {@see self::menu_tab()} options.
+     * @param array $courses The courses, as {@see menu::get_options()}.
      * @param bool $groups Whether a group menu follows the course menu (the teacher page's).
      * @return array As {@see self::menu_tab()}.
      */
-    private static function course_tab(array $options, bool $groups): array {
+    private static function course_tab(array $courses, bool $groups): array {
         return self::menu_tab(
             'course',
             'fa-graduation-cap',
@@ -256,7 +243,7 @@ final class panel_page {
             get_string('course'),
             'choose_course',
             'download_course_certificates',
-            $options,
+            $courses,
             $groups
         );
     }
@@ -269,11 +256,8 @@ final class panel_page {
      * @return array|null As {@see self::menu_tab()}.
      */
     private static function user_tab(repository $repository, scope $scope): ?array {
-        $users = [];
-        foreach ($repository->get_users($scope) as $user) {
-            $users[] = ['value' => $user->id, 'text' => $user->fullname, 'count' => $user->total];
-        }
-        if (!$users) {
+        $users = menu::get_options($scope, $repository, 'user');
+        if (!$users['options']) {
             return null;
         }
         return self::menu_tab(
@@ -310,10 +294,10 @@ final class panel_page {
      * @param string $selectlabel The menu's accessible name.
      * @param string $placeholder The lang key of the empty option.
      * @param string $buttonlabel The lang key of the submit button.
-     * @param array $options List of value, text (formatted, not escaped), count.
+     * @param array $menu The options and whether there are more, as {@see menu::get_options()}.
      * @param bool $groups Whether a group menu follows.
      * @return array As {@see self::tab()}, menu: url, sesskey, threshold, type, action, selectid, name,
-     *         selectlabel, placeholder, options, groups, buttonlabel.
+     *         selectlabel, placeholder, options, more, groups, buttonlabel.
      */
     private static function menu_tab(
         string $id,
@@ -327,7 +311,7 @@ final class panel_page {
         string $selectlabel,
         string $placeholder,
         string $buttonlabel,
-        array $options,
+        array $menu,
         bool $groups
     ): array {
         $tab = self::tab($id, $icon, $label, $help);
@@ -341,7 +325,8 @@ final class panel_page {
             'name' => $name,
             'selectlabel' => $selectlabel,
             'placeholder' => get_string($placeholder, 'block_download_certificates'),
-            'options' => $options,
+            'options' => $menu['options'],
+            'more' => $menu['more'],
             'groups' => $groups,
             'buttonlabel' => get_string($buttonlabel, 'block_download_certificates'),
         ];

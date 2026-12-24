@@ -318,8 +318,10 @@ final class templates_test extends \advanced_testcase {
         $xpath = $this->dom($html);
 
         $this->assertSame(1, $xpath->query('//div[contains(@class, "block-download-certificates-page")]')->length);
-        $this->assertSame(1, $xpath->query('//*[@id="cert-table-container"][@aria-live="polite"]')->length);
-        $this->assertSame(1, $xpath->query('//*[@id="cert-result-count"]')->length);
+        // The count announces a search; the table, a live region of up to 200 rows, does not.
+        $this->assertSame(1, $xpath->query('//*[@id="cert-table-container"]')->length);
+        $this->assertSame(0, $xpath->query('//*[@id="cert-table-container"][@aria-live or @role="status"]')->length);
+        $this->assertSame(1, $xpath->query('//*[@id="cert-result-count"][@aria-live="polite"]')->length);
         $this->assertSame(1, $xpath->query('//select[@id="cert-perpage"]/option[@selected][@value="50"]')->length);
         $this->assertSame(1, $xpath->query('//input[@id="cert-search-input"]')->length);
         $this->assertSame(1, $xpath->query('//button[@id="cert-search-clear"][@aria-label]')->length);
@@ -361,6 +363,11 @@ final class templates_test extends \advanced_testcase {
         $this->assertSame(1, $xpath->query('//select[@id="cohort_select"]/option[@data-count="1"]')->length);
         $this->assertSame(1, $xpath->query('//select[@id="user_select"]/option[@value="' . $this->ada->id . '"]')->length);
         $this->assertSame(0, $xpath->query('//select[@id="group_select"]')->length);
+        // Each menu says which one it is; none has more options than the page prints here.
+        foreach (['course', 'cohort', 'user'] as $menu) {
+            $this->assertSame(1, $xpath->query('//select[@id="' . $menu . '_select"][@data-menu="' . $menu . '"]')->length);
+        }
+        $this->assertSame(0, $xpath->query('//select[@data-more]')->length);
         $this->assertSame(1, $xpath->query('//form[@data-download-type="range"]//input[@id="start_date"][@required]')->length);
     }
 
@@ -568,5 +575,24 @@ final class templates_test extends \advanced_testcase {
             'block-download-certificates-content',
             (string) block_instance('download_certificates', $record, $page)->get_content()->text
         );
+    }
+
+    /**
+     * Each download link of the table names its certificate and owner, and the pager's arrows are told
+     * apart by more than the page they open, which changes with each load.
+     */
+    public function test_table_controls_can_be_told_apart(): void {
+        $html = $this->render_everything()['certificate_rows'];
+        $xpath = $this->dom($html);
+
+        foreach (['previous', 'next'] as $arrow) {
+            $this->assertSame(1, $xpath->query('//button[@data-pager="' . $arrow . '"][@data-page]')->length);
+        }
+        if (!$this->withcertificates) {
+            return;
+        }
+        $links = $xpath->query('//a[contains(@href, "download_precise.php")]');
+        $this->assertSame(1, $links->length);
+        $this->assertSame("Download Gold of Ada O'Brien", $links->item(0)->getAttribute('aria-label'));
     }
 }

@@ -157,22 +157,77 @@ class repository {
     }
 
     /**
-     * The courses that hold certificates in scope, for menus. The site course is left out.
+     * The numbers of a manager's summary, in one query.
      *
      * @param scope $scope Who is asking.
-     * @return \stdClass[] Keyed by course id: id, fullname, shortname, name (formatted, not escaped: the
-     *         templates escape it once), total.
+     * @param int $recentfrom The time from which a certificate counts as recent.
+     * @return array total; recent; courses, the existing courses other than the site that hold certificates.
      */
-    public function get_courses(scope $scope): array {
+    public function get_summary(scope $scope, int $recentfrom): array {
         global $DB;
 
         if (!$base = $this->get_base_sql($scope, new filter())) {
+            return ['total' => 0, 'recent' => 0, 'courses' => 0];
+        }
+        [$from, $where, $params] = $base;
+        $params['bdcsummaryrecent'] = $recentfrom;
+        $params['bdcsummarysiteid'] = SITEID;
+        $row = $DB->get_record_sql(
+            "SELECT COUNT(1) AS total,
+                    COUNT(CASE WHEN c.timecreated >= :bdcsummaryrecent THEN 1 ELSE NULL END) AS recent,
+                    COUNT(DISTINCT co.id) AS courses
+               {$from}
+          LEFT JOIN {course} co ON co.id = c.courseid AND co.id <> :bdcsummarysiteid
+              WHERE {$where}",
+            $params
+        );
+        return array_map('intval', (array) $row);
+    }
+
+    /**
+     * A search text of a menu as a condition over a name.
+     *
+     * @param string $field The SQL expression of the name.
+     * @param string $search The text the name must contain, or '' for any.
+     * @param array $params The parameters, extended in place.
+     * @return string
+     */
+    private static function get_menu_search_sql(string $field, string $search, array &$params): string {
+        global $DB;
+
+        if ($search === '') {
+            return '1 = 1';
+        }
+        $params['bdcmenusearch'] = '%' . $DB->sql_like_escape($search) . '%';
+        return $DB->sql_like($field, ':bdcmenusearch', false, false);
+    }
+
+    /**
+     * The courses that hold certificates in scope, for menus. The site course is left out.
+     *
+     * @param scope $scope Who is asking.
+     * @param string $search Keep the courses whose full name contains this text.
+     * @param int $limit The most courses to return (0: all).
+     * @param int[]|null $courseids Keep these courses only; null for any.
+     * @return \stdClass[] Keyed by course id: id, fullname, shortname, name (formatted, not escaped: the
+     *         templates escape it once), total.
+     */
+    public function get_courses(scope $scope, string $search = '', int $limit = 0, ?array $courseids = null): array {
+        global $DB;
+
+        if ($courseids === [] || !$base = $this->get_base_sql($scope, new filter())) {
             return [];
         }
         [$from, $where, $params] = $base;
         $params['bdcmenusiteid'] = SITEID;
         $params['bdcmenuctxlevel'] = CONTEXT_COURSE;
         $ctxfields = \context_helper::get_preload_record_columns_sql('ctx');
+        $matches = self::get_menu_search_sql('co.fullname', $search, $params);
+        if ($courseids !== null) {
+            [$insql, $inparams] = $DB->get_in_or_equal($courseids, SQL_PARAMS_NAMED, 'bdcmenucourse');
+            $matches .= " AND co.id {$insql}";
+            $params += $inparams;
+        }
 
         $sql = "SELECT co.id, co.fullname, co.shortname, agg.total, {$ctxfields}
                   FROM (SELECT c.courseid, COUNT(1) AS total
@@ -181,11 +236,11 @@ class repository {
                       GROUP BY c.courseid) agg
                   JOIN {course} co ON co.id = agg.courseid
                   JOIN {context} ctx ON ctx.instanceid = co.id AND ctx.contextlevel = :bdcmenuctxlevel
-                 WHERE co.id <> :bdcmenusiteid
+                 WHERE co.id <> :bdcmenusiteid AND {$matches}
               ORDER BY co.fullname ASC, co.id ASC";
 
         $courses = [];
-        foreach ($DB->get_records_sql($sql, $params) as $record) {
+        foreach ($DB->get_records_sql($sql, $params, 0, $limit) as $record) {
             \context_helper::preload_from_record($record);
             $id = (int) $record->id;
             $courses[$id] = (object) [
@@ -203,9 +258,11 @@ class repository {
      * The owners of certificates in scope, for menus.
      *
      * @param scope $scope Who is asking.
+     * @param string $search Keep the owners whose full name contains this text.
+     * @param int $limit The most owners to return (0: all).
      * @return \stdClass[] Keyed by user id: id, email, the name fields, fullname, total.
      */
-    public function get_users(scope $scope): array {
+    public function get_users(scope $scope, string $search = '', int $limit = 0): array {
         global $DB;
 
         if (!$base = $this->get_base_sql($scope, new filter())) {
@@ -213,17 +270,18 @@ class repository {
         }
         [$from, $where, $params] = $base;
         $namefields = \core_user\fields::for_name()->get_sql('mu', false, '', '', false)->selects;
+        $matches = self::get_menu_search_sql($DB->sql_fullname('u.firstname', 'u.lastname'), $search, $params);
 
         $sql = "SELECT mu.id, mu.email, {$namefields}, agg.total
                   FROM (SELECT c.userid, COUNT(1) AS total
                           {$from}
-                         WHERE {$where}
+                         WHERE {$where} AND {$matches}
                       GROUP BY c.userid) agg
                   JOIN {user} mu ON mu.id = agg.userid
               ORDER BY mu.lastname ASC, mu.firstname ASC, mu.id ASC";
 
         $users = [];
-        foreach ($DB->get_records_sql($sql, $params) as $user) {
+        foreach ($DB->get_records_sql($sql, $params, 0, $limit) as $user) {
             $user->id = (int) $user->id;
             $user->total = (int) $user->total;
             $user->fullname = fullname($user);
@@ -240,10 +298,12 @@ class repository {
      * the parent contexts of a current context.
      *
      * @param scope $scope Who is asking.
+     * @param string $search Keep the cohorts whose name contains this text.
+     * @param int $limit The most cohorts to return (0: all).
      * @return \stdClass[] Keyed by cohort id: id, name (formatted in the cohort's context, not escaped),
      *         total.
      */
-    public function get_cohorts(scope $scope): array {
+    public function get_cohorts(scope $scope, string $search = '', int $limit = 0): array {
         global $DB;
 
         if (!$base = $this->get_base_sql($scope, new filter())) {
@@ -251,6 +311,7 @@ class repository {
         }
         [$from, $where, $params] = $base;
         $ctxfields = \context_helper::get_preload_record_columns_sql('ctx');
+        $matches = self::get_menu_search_sql('ch.name', $search, $params);
 
         $sql = "SELECT ch.id, ch.name, ch.visible, ch.contextid, agg.total, {$ctxfields}
                   FROM (SELECT chm.cohortid, COUNT(1) AS total
@@ -260,10 +321,16 @@ class repository {
                       GROUP BY chm.cohortid) agg
                   JOIN {cohort} ch ON ch.id = agg.cohortid
                   JOIN {context} ctx ON ctx.id = ch.contextid
+                 WHERE {$matches}
               ORDER BY ch.name ASC, ch.id ASC";
 
+        // The limit counts the cohorts the user may list, so the rows are read until there are enough.
         $cohorts = [];
-        foreach ($DB->get_records_sql($sql, $params) as $record) {
+        $rs = $DB->get_recordset_sql($sql, $params);
+        foreach ($rs as $record) {
+            if ($limit && count($cohorts) >= $limit) {
+                break;
+            }
             \context_helper::preload_from_record($record);
             $context = \context::instance_by_id((int) $record->contextid);
             if (!$record->visible && !has_capability('moodle/cohort:view', $context, $scope->get_user_id())) {
@@ -275,27 +342,27 @@ class repository {
                 'total' => (int) $record->total,
             ];
         }
+        $rs->close();
         return $cohorts;
     }
 
     /**
      * One issue for a single download, after the scope check.
      *
+     * A certificate outside the scope reads like one that does not exist: the ids are sequential, and two
+     * answers would tell which exist.
+     *
      * @param scope $scope Who is asking.
      * @param string $type The source type.
      * @param int $issueid The id in the source's issue table.
      * @return \stdClass The issue in the shared shape.
-     * @throws \moodle_exception `certificatenotfound` when there is no such issue, `accessdenied`
-     *         when it is outside the scope.
+     * @throws \moodle_exception `certificatenotfound` when there is no such issue in the scope.
      */
     public function get_issue_for_download(scope $scope, string $type, int $issueid): \stdClass {
         $source = $this->sources[$type] ?? null;
         $issue = $source ? $source->get_issue($issueid) : null;
-        if (!$issue) {
+        if (!$issue || !$scope->can_see($issue->userid, $issue->courseid)) {
             throw new \moodle_exception('certificatenotfound', 'block_download_certificates');
-        }
-        if (!$scope->can_see($issue->userid, $issue->courseid)) {
-            throw new \moodle_exception('accessdenied', 'block_download_certificates');
         }
         return $issue;
     }

@@ -46,6 +46,9 @@ final class request {
     /** @var array Sort keys a client may send that the repository names differently. */
     private const SORT_ALIASES = ['cert_type' => 'type'];
 
+    /** @var bool Whether {@see self::release_session()} closed the session. */
+    private static bool $sessionreleased = false;
+
     /**
      * Refuse the guest account, after `require_login()`.
      *
@@ -185,23 +188,29 @@ final class request {
                 'type' => $row->type,
                 'issueid' => $row->issueid,
             ]);
+            $fullname = format_string(fullname($row), true, $plain);
+            $templatename = format_string($row->templatename !== '' ? $row->templatename : $unknown, true, $plain);
             $rows[] = [
                 'uniqueid' => $row->uniqueid,
                 'type' => $row->type,
                 'typename' => isset($sources[$row->type]) ? $sources[$row->type]->get_name() : $row->type,
                 'userid' => $row->userid,
-                'fullname' => format_string(fullname($row), true, $plain),
+                'fullname' => $fullname,
                 'email' => $showemail ? clean_param((string) $row->email, PARAM_TEXT) : '',
                 'coursename' => format_string(
                     $row->coursename !== '' ? $row->coursename : $unknown,
                     true,
                     ['context' => $coursecontext ?: $system, 'escape' => false]
                 ),
-                'templatename' => format_string($row->templatename !== '' ? $row->templatename : $unknown, true, $plain),
+                'templatename' => $templatename,
                 'code' => clean_param($row->code, PARAM_TEXT),
                 'timecreated' => $row->timecreated,
                 'datecreated' => userdate($row->timecreated),
                 'downloadurl' => $downloadurl->out(false),
+                'downloadlabel' => get_string('download_certificate_of', 'block_download_certificates', (object) [
+                    'certificate' => $templatename,
+                    'user' => $fullname,
+                ]),
             ];
         }
 
@@ -218,9 +227,8 @@ final class request {
     /**
      * The groups a course download may be narrowed to.
      *
-     * A manager gets every group of the course. A teacher gets them for one of their own courses:
-     * only their own groups (in the course's default grouping) under separate groups without
-     * `moodle/site:accessallgroups`, the rule {@see scope} applies, else every group.
+     * The groups of the course {@see self::can_use_group()} allows; a teacher gets them for one of their
+     * own courses.
      *
      * @param scope $scope Who is asking.
      * @param int $courseid The course.
@@ -228,31 +236,54 @@ final class request {
      * @throws \moodle_exception `accessdenied` for a course outside the user's courses.
      */
     public static function course_groups(scope $scope, int $courseid): array {
+        global $DB;
+
         if (!$scope->is_manager() && !in_array($courseid, $scope->get_course_ids(), true)) {
             throw new \moodle_exception('accessdenied', 'block_download_certificates');
         }
         $course = get_course($courseid);
         $context = \context_course::instance($course->id);
-        $userid = $scope->get_user_id();
-
-        if (
-            !$scope->is_manager()
-            && (int) groups_get_course_groupmode($course) === SEPARATEGROUPS
-            && !has_capability('moodle/site:accessallgroups', $context, $userid)
-        ) {
-            $groups = groups_get_all_groups($course->id, $userid, (int) $course->defaultgroupingid);
-        } else {
-            $groups = groups_get_all_groups($course->id);
-        }
 
         $result = [];
-        foreach ($groups as $group) {
+        foreach ($DB->get_records('groups', ['courseid' => $course->id], 'name ASC, id ASC') as $group) {
+            if (!self::can_use_group($scope, $group)) {
+                continue;
+            }
             $result[] = [
                 'id' => (int) $group->id,
                 'name' => format_string($group->name, true, ['context' => $context, 'escape' => false]),
             ];
         }
         return $result;
+    }
+
+    /**
+     * Whether a course download may be narrowed to a group: the answer names the group's members, so the
+     * user must be allowed to see who they are.
+     *
+     * A teacher under separate groups keeps to the groups their scope has. Then the group's visibility
+     * decides, as core's member lists read it: everybody sees the members of a group visible to all, its
+     * own members those of a group visible to members, and `moodle/course:viewhiddengroups` every group's.
+     * Read for the scope's user and never for `$USER`: the background task asks it from cron.
+     *
+     * @param scope $scope Who is asking.
+     * @param \stdClass $group The group record.
+     * @return bool
+     */
+    private static function can_use_group(scope $scope, \stdClass $group): bool {
+        $kept = $scope->get_group_ids((int) $group->courseid);
+        if ($kept !== null && !in_array((int) $group->id, $kept, true)) {
+            return false;
+        }
+        $visibility = (int) $group->visibility;
+        if ($visibility === GROUPS_VISIBILITY_ALL) {
+            return true;
+        }
+        $userid = $scope->get_user_id();
+        if (has_capability('moodle/course:viewhiddengroups', \context_course::instance($group->courseid), $userid)) {
+            return true;
+        }
+        return $visibility === GROUPS_VISIBILITY_MEMBERS && groups_is_member($group->id, $userid);
     }
 
     /**
@@ -338,7 +369,7 @@ final class request {
      * Refuse a ZIP request the scope may not make.
      *
      * - `all`, `cohort` and `range` are for managers; a cohort must be one the user may list.
-     * - `course` needs a manager or one of the scope's own courses.
+     * - `course` needs a manager or one of the scope's own courses, and a group of that course the user may use.
      * - Anything but the user's own certificates needs a scope that reaches somebody else.
      *
      * @param scope $scope Who is asking, as the scope is now.
@@ -348,6 +379,8 @@ final class request {
      *         `cohortnotselected`, `invalidparameters` or `invalidaterange`.
      */
     public static function check_zip(scope $scope, string $type, filter $filter): void {
+        global $DB;
+
         if (!in_array($type, self::TYPES, true)) {
             throw new \moodle_exception('invalidtype', 'block_download_certificates');
         }
@@ -365,6 +398,12 @@ final class request {
                 }
                 if (!$scope->is_manager() && !in_array($filter->courseid, $scope->get_course_ids(), true)) {
                     throw new \moodle_exception('accessdenied', 'block_download_certificates');
+                }
+                if ($filter->groupid) {
+                    $group = $DB->get_record('groups', ['id' => $filter->groupid, 'courseid' => $filter->courseid]);
+                    if (!$group || !self::can_use_group($scope, $group)) {
+                        throw new \moodle_exception('accessdenied', 'block_download_certificates');
+                    }
                 }
                 break;
             case 'user':
@@ -450,10 +489,21 @@ final class request {
     }
 
     /**
+     * Release the session before the slow part of a download, so that the user's other pages do not wait.
+     *
+     * Every check comes first: nothing written to the session after this is kept.
+     */
+    public static function release_session(): void {
+        \core\session\manager::write_close();
+        self::$sessionreleased = true;
+    }
+
+    /**
      * Return a page script's user to their panel with the plugin's own reason; does not return.
      *
      * Another component's exception goes on to core's handler, which shows debug details only to
-     * those allowed to see them.
+     * those allowed to see them. After {@see self::release_session()} the reason is shown on the page
+     * itself, since a notice kept in the session for the panel would be lost.
      *
      * @param scope $scope Who is asking.
      * @param \moodle_exception $e The failure.
@@ -462,6 +512,9 @@ final class request {
     public static function redirect_on_error(scope $scope, \moodle_exception $e): void {
         if ($e->module !== 'block_download_certificates') {
             throw $e;
+        }
+        if (self::$sessionreleased) {
+            notice(self::error_message($e), self::panel_url($scope));
         }
         redirect(self::panel_url($scope), self::error_message($e), null, \core\output\notification::NOTIFY_ERROR);
     }
