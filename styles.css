@@ -41,6 +41,15 @@
     overflow-wrap: anywhere;
 }
 
+/* The selected tab where Boost makes pills of the tabs: the pill's own pair of colours. Bootstrap's card tabs paint the
+   card's background under the pill's white text. The width is the one of Boost's rule. */
+@media (max-width: 767.98px) {
+    .block-download-certificates-page .block-download-certificates-tabs .nav-link.active {
+        color: var(--bs-nav-tabs-link-active-color, var(--block-download-certificates-ink));
+        background-color: var(--bs-nav-tabs-link-active-bg, var(--block-download-certificates-surface));
+    }
+}
+
 /* Pages: the download forms' menus share a row two by two. */
 .block-download-certificates-page .block-download-certificates-menu {
     flex: 1 1 45%;
