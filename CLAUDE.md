@@ -102,6 +102,9 @@ See `moodle-dev/cloud/README.md`.
   until the archive closes. `task_storage::write_progress()` notes the archive's signature before it
   closes, so a batch whose offset was lost is not added twice.
 - A menu prints at most `menu::LIMIT` options; anything that offers options goes through `menu`.
+- The server expires a row as it claims it for a download, so `async_download.js` reads `expired` as handed
+  over for an archive it posted for, until a page loads in that task's own hidden frame. One tracked task
+  per id (`tracked`): a request answered with a known id joins it instead of polling beside it.
 - Checks come before `request::release_session()`: a notice for the next page is lost after it.
 - Every status write of a task row runs under the core lock named after the row
   (`zip_tasks::with_row_lock()`): a conditional UPDATE cannot tell its caller whether it or a

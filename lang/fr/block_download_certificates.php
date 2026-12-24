@@ -31,6 +31,7 @@ $string['async_can_close'] = 'Vous pouvez fermer cette fenêtre et continuer à 
 $string['async_download'] = 'Télécharger';
 $string['async_expired'] = 'Ce téléchargement a expiré. Demandez-le à nouveau.';
 $string['async_generating'] = 'Génération de l\'archive ZIP';
+$string['async_handed_over'] = 'Votre archive ZIP a été envoyée à votre navigateur.';
 $string['async_polling_stopped'] = 'La progression de ce téléchargement ne peut plus être suivie ici ; l\'archive continue d\'être préparée. Rechargez la page plus tard pour la retrouver.';
 $string['async_preparing'] = 'Préparation de votre téléchargement...';
 $string['async_processing'] = 'Traitement des certificats en cours...';
