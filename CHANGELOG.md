@@ -110,6 +110,8 @@ Fleet adoption, stages 0, 1a, 1b, 2 and 3 (`docs/fleet-audit-2026-10-21.md`).
 
 ### Fixed
 
+- On a phone the selected download tab of the manager and teacher pages was blank, white on white. It now has
+  the colours the theme gives a selected tab on narrow screens.
 - A background ZIP that downloaded correctly ended in "This download has expired. Request it again." in
   red. It now says that the archive was sent to the browser; an archive that is really gone keeps the old
   text. Two downloads on one page no longer share a hidden frame, where one could cancel the other.
