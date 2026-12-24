@@ -68,7 +68,7 @@ const MAX_DISMISSED = 50;
 /** @type {string[]} The states after which nothing changes any more. */
 const FINISHED = ['ready', 'failed', 'expired', 'stopped'];
 
-/** @type {string[]} The finished states that are failures. */
+/** @type {string[]} The finished states that are failures, unless the archive was handed over: see hasFailed(). */
 const FAILURES = ['failed', 'expired', 'stopped'];
 
 /** @type {Object} Web service argument => form field name; the integer ones are parsed. */
@@ -91,6 +91,7 @@ const STRINGS = {
     processing: 'async_processing',
     ready: 'async_ready',
     expired: 'async_expired',
+    handedover: 'async_handed_over',
     stopped: 'async_polling_stopped',
     failed: 'requestfailed',
     readyany: 'async_zip_ready',
@@ -121,6 +122,9 @@ const strings = {};
 
 /** @type {WeakMap} Rendered progress root => its task. */
 const views = new WeakMap();
+
+/** @type {Map} Task id => the one task tracked under it, so that a request the server answers with a known id is polled once. */
+const tracked = new Map();
 
 /** @type {number} The current user, part of the storage key. */
 let userid = 0;
@@ -181,12 +185,37 @@ const newTask = (data) => ({
     downloaded: false,
     autodownload: false,
     autodownloaded: false,
+    // Whether the archive was asked for and no page came back instead: "expired" then means handed over.
+    posted: false,
     roots: new Set(),
+    bannerroot: null,
+    // The task that took this one's place, when the server answered its request with a known id.
+    replacedby: null,
     failures: 0,
     polls: 0,
+    timer: 0,
     inflight: false,
     rendering: 0,
 });
+
+/**
+ * Whether a task's archive was handed over to the browser from this page.
+ *
+ * The server expires a task as it claims it for a download, so the status alone reads like an
+ * archive that is gone.
+ *
+ * @param {Object} task The task.
+ * @returns {boolean}
+ */
+const isHandedOver = (task) => task.status === 'expired' && task.posted;
+
+/**
+ * Whether a task ended without its archive reaching the user.
+ *
+ * @param {Object} task The task.
+ * @returns {boolean}
+ */
+const hasFailed = (task) => FAILURES.includes(task.status) && !isHandedOver(task);
 
 /**
  * The state of a task, in words.
@@ -208,7 +237,7 @@ const messageFor = (task) => {
         case 'failed':
             return task.errormessage || strings.failed;
         case 'expired':
-            return strings.expired;
+            return isHandedOver(task) ? strings.handedover : strings.expired;
         case 'stopped':
             return strings.stopped;
         default:
@@ -251,7 +280,7 @@ const progressContext = (task, banner) => ({
 const paintRoot = (root, task) => {
     const percent = percentOf(task);
     const finished = FINISHED.includes(task.status);
-    const failed = FAILURES.includes(task.status);
+    const failed = hasFailed(task);
     const message = root.querySelector('[data-region="message"]');
     const bar = root.querySelector('[data-region="bar"]');
     const detail = root.querySelector('[data-region="detail"]');
@@ -264,7 +293,7 @@ const paintRoot = (root, task) => {
     bar.setAttribute('aria-valuenow', String(percent));
     bar.textContent = `${percent}%`;
     bar.classList.toggle('progress-bar-animated', !finished);
-    bar.classList.toggle('bg-success', task.status === 'ready');
+    bar.classList.toggle('bg-success', task.status === 'ready' || isHandedOver(task));
     bar.classList.toggle('bg-danger', failed);
     detail.textContent = `${task.progress} / ${task.total}`;
     if (hint) {
@@ -305,7 +334,23 @@ const attach = (root, task) => {
 };
 
 /**
- * Show a task's progress in a banner at the top of the page.
+ * Stop tracking a rendered progress root.
+ *
+ * @param {HTMLElement} root The root.
+ */
+const detach = (root) => {
+    const task = views.get(root);
+    if (!task) {
+        return;
+    }
+    task.roots.delete(root);
+    if (task.bannerroot === root) {
+        task.bannerroot = null;
+    }
+};
+
+/**
+ * Show a task's progress in a banner at the top of the page, unless it has one.
  *
  * @param {Object} task The task.
  * @returns {Promise}
@@ -319,8 +364,15 @@ const showBanner = async(task) => {
     task.rendering += 1;
     try {
         const {html, js} = await renderProgress(task, true);
+        // Another task may have taken this one's place while the banner rendered.
+        const shown = task.replacedby || task;
+        if (shown.bannerroot) {
+            return;
+        }
         const nodes = Templates.prependNodeContents(container, html, js);
-        attach(nodes.find((node) => node.nodeType === Node.ELEMENT_NODE), task);
+        const root = nodes.find((node) => node.nodeType === Node.ELEMENT_NODE);
+        attach(root, shown);
+        shown.bannerroot = root || null;
     } finally {
         task.rendering -= 1;
     }
@@ -344,20 +396,61 @@ const showDialogue = async(task) => {
     const root = modal.getBody()[0].querySelector('[data-region="task-progress"]');
     attach(root, task);
     modal.getRoot().on(ModalEvents.hidden, () => {
-        if (FINISHED.includes(task.status)) {
-            task.roots.delete(root);
+        // The task the dialogue shows now: the server may have answered with one the page knew.
+        const shown = views.get(root) || task;
+        if (FINISHED.includes(shown.status)) {
+            detach(root);
             return;
         }
         // The dialogue's root stays until the banner has its own, so the task is never without a root.
-        const release = () => task.roots.delete(root);
-        showBanner(task).then(() => {
-            release();
+        showBanner(shown).then(() => {
+            detach(root);
             return null;
         }).catch((error) => {
-            release();
+            detach(root);
             Notification.exception(error);
         });
     });
+};
+
+/**
+ * Whether a frame still holds the empty document it was made with, whose load some browsers report late.
+ *
+ * @param {HTMLIFrameElement} frame The frame.
+ * @returns {boolean}
+ */
+const isBlank = (frame) => {
+    try {
+        return frame.contentWindow.location.href === 'about:blank';
+    } catch (error) {
+        // A page of another origin, such as a single sign-on login.
+        return false;
+    }
+};
+
+/**
+ * The hidden frame a task's archive is posted into, one per task, so that a page in it speaks of
+ * that task only.
+ *
+ * @param {Object} task The task.
+ * @returns {HTMLIFrameElement}
+ */
+const frameFor = (task) => {
+    const id = `${FRAME}-${task.taskid}`;
+    let frame = document.getElementById(id);
+    if (!frame) {
+        frame = document.createElement('iframe');
+        frame.id = id;
+        frame.name = id;
+        frame.hidden = true;
+        frame.addEventListener('load', () => {
+            if (!isBlank(frame)) {
+                onFrameLoad(task);
+            }
+        });
+        document.body.append(frame);
+    }
+    return frame;
 };
 
 /**
@@ -366,18 +459,11 @@ const showDialogue = async(task) => {
  * @param {Object} task The task.
  */
 const download = (task) => {
-    let frame = document.getElementById(FRAME);
-    if (!frame) {
-        frame = document.createElement('iframe');
-        frame.id = FRAME;
-        frame.name = FRAME;
-        frame.hidden = true;
-        document.body.append(frame);
-    }
+    const frame = frameFor(task);
     const form = document.createElement('form');
     form.method = 'post';
     form.action = task.downloadurl || `${Config.wwwroot}/blocks/download_certificates/ajax/download_zip.php`;
-    form.target = FRAME;
+    form.target = frame.name;
     form.hidden = true;
     [['taskid', task.taskid], ['sesskey', Config.sesskey]].forEach(([name, value]) => {
         const input = document.createElement('input');
@@ -387,12 +473,12 @@ const download = (task) => {
         form.append(input);
     });
     document.body.append(form);
+    task.posted = true;
     form.submit();
     setTimeout(() => form.remove(), POLL_DELAY);
     // The archive is handed over once and the server expires the task when it claims it: the
-    // button stays until a status request reports that, and a frame that loads while the task is
-    // still ready means the server sent a page instead of the archive.
-    frame.addEventListener('load', () => onFrameLoad(task), {once: true});
+    // button stays until a status request reports that. A page that loads in the frame means the
+    // server did not send the archive.
     followDownload(task, FOLLOW_ATTEMPTS);
 };
 
@@ -437,6 +523,8 @@ const followDownload = (task, attempts) => {
  * @returns {Promise}
  */
 const onFrameLoad = async(task) => {
+    task.posted = false;
+    paint(task);
     await refresh(task);
     if (task.status === 'ready') {
         Notification.addNotification({message: strings.failed, type: 'error'});
@@ -464,6 +552,17 @@ const applyStatus = (task, status) => {
 };
 
 /**
+ * Ask for a task's status after a delay, in place of the request scheduled before, if any.
+ *
+ * @param {Object} task The task.
+ * @param {number} delay Milliseconds.
+ */
+const schedule = (task, delay) => {
+    clearTimeout(task.timer);
+    task.timer = setTimeout(() => poll(task), delay);
+};
+
+/**
  * Ask for a task's status, then schedule the next request: one request in flight, a longer wait
  * after each failure, and a stop after too many failures or requests.
  *
@@ -479,7 +578,7 @@ const poll = async(task) => {
         // A banner still rendering will show the task: keep the schedule. A task nothing shows any
         // more is picked up again on the next visit.
         if (task.rendering) {
-            setTimeout(() => poll(task), POLL_DELAY);
+            schedule(task, POLL_DELAY);
         }
         return;
     }
@@ -514,7 +613,42 @@ const poll = async(task) => {
         paint(task);
         return;
     }
-    setTimeout(() => poll(task), delay);
+    schedule(task, delay);
+};
+
+/**
+ * Show in a task the page tracks already what a new request for the same archive showed.
+ *
+ * The server answers a request that is still being prepared with the task it has. That task keeps
+ * its one poll, restarted when it had stopped, and starts the download when it is ready, as the new
+ * request promised.
+ *
+ * @param {Object} task The new request's task.
+ * @param {Object} known The task tracked under the id the server answered.
+ */
+const mergeInto = (task, known) => {
+    task.replacedby = known;
+    task.roots.forEach((root) => {
+        if (root !== task.bannerroot) {
+            attach(root, known);
+        } else if (known.bannerroot) {
+            root.remove();
+        } else {
+            attach(root, known);
+            known.bannerroot = root;
+        }
+    });
+    task.roots.clear();
+    task.bannerroot = null;
+    known.autodownload = true;
+    known.failures = 0;
+    known.polls = 0;
+    if (FINISHED.includes(known.status)) {
+        // The page had given up on it, or its last answer is newer than the server's: ask again.
+        known.status = 'pending';
+    }
+    paint(known);
+    schedule(known, POLL_DELAY);
 };
 
 /**
@@ -532,13 +666,19 @@ const queue = async(args) => {
             methodname: 'block_download_certificates_create_task',
             args,
         }])[0];
-        task.taskid = result.taskid;
-        task.total = result.total;
         task.roots.forEach((root) => {
             root.dataset.taskid = String(result.taskid);
         });
+        const known = tracked.get(result.taskid);
+        if (known) {
+            mergeInto(task, known);
+            return;
+        }
+        task.taskid = result.taskid;
+        task.total = result.total;
+        tracked.set(task.taskid, task);
         paint(task);
-        setTimeout(() => poll(task), POLL_DELAY);
+        schedule(task, POLL_DELAY);
     } catch (error) {
         // The refusal is shown where the progress was, in the dialogue or the banner that replaced it.
         task.status = 'failed';
@@ -671,7 +811,7 @@ const onClick = (event) => {
     if (button.dataset.action === 'download') {
         download(task);
     } else if (button.dataset.action === 'dismiss') {
-        task.roots.delete(root);
+        detach(root);
         root.remove();
         if (task.status === 'ready') {
             rememberDismissed(task.taskid);
@@ -714,9 +854,10 @@ export const init = async(config) => {
     });
     await Promise.all(pending.map(async(data) => {
         const task = newTask(data);
+        tracked.set(task.taskid, task);
         await showBanner(task);
         if (!FINISHED.includes(task.status)) {
-            setTimeout(() => poll(task), POLL_DELAY);
+            schedule(task, POLL_DELAY);
         }
     }));
 };
