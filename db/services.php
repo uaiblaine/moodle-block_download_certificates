@@ -53,4 +53,11 @@ $functions = [
         'ajax' => true,
         'loginrequired' => true,
     ],
+    'block_download_certificates_search_menu' => [
+        'classname' => 'block_download_certificates\external\search_menu',
+        'description' => 'The courses, cohorts or certificate owners within the caller\'s scope whose name matches a text.',
+        'type' => 'read',
+        'ajax' => true,
+        'loginrequired' => true,
+    ],
 ];

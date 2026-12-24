@@ -374,4 +374,25 @@ final class repository_test extends \advanced_testcase {
         $this->assertSame([], $repository->list_issue_refs($scope, new filter()));
         $this->assertSame([], $repository->get_courses($scope));
     }
+
+    /**
+     * The summary's numbers are the ones the separate counts give, the site course and a course that is
+     * gone left out of the courses.
+     */
+    public function test_summary_matches_the_counts(): void {
+        $this->build_data_set();
+        $repository = new repository(['tool_certificate' => new tool_certificate()]);
+        $template = issue_factory::tool_certificate_template('Site')->get_id();
+        issue_factory::tool_certificate_issue($template, $this->ids->carol, (int) SITEID, 5000, 'SITE1');
+        issue_factory::tool_certificate_issue($template, $this->ids->carol, 0, 5000, 'NONE1');
+        $manager = $this->manager_scope();
+
+        $summary = $repository->get_summary($manager, 5000);
+
+        $this->assertSame($repository->count($manager, new filter()), $summary['total']);
+        $this->assertSame($repository->count($manager, new filter(datefrom: 5000)), $summary['recent']);
+        $this->assertSame(2, $summary['recent']);
+        $this->assertSame(count($repository->get_courses($manager)), $summary['courses']);
+        $this->assertSame(['total' => 0, 'recent' => 0, 'courses' => 0], (new repository([]))->get_summary($manager, 0));
+    }
 }

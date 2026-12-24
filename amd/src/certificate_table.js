@@ -31,6 +31,9 @@ import {getString, getStrings} from 'core/str';
 
 const COMPONENT = 'block_download_certificates';
 
+/** @type {string} The module that searches a menu on the server, as core/form-autocomplete loads it. */
+const MENU_SEARCH = 'block_download_certificates/menu_search';
+
 /** @type {string[]} The sort keys of the template's header buttons. */
 const SORTABLE = ['firstname', 'email', 'coursename', 'templatename', 'type', 'timecreated'];
 
@@ -176,11 +179,31 @@ const updateCount = async(result, request) => {
 };
 
 /**
+ * Give the focus back to the control that asked for the page: rendering the table replaced it.
+ *
+ * @param {HTMLElement} container The table's container.
+ * @param {string} selector The control in the new table; one that is disabled there, or gone, gives way to
+ *     the current page's button.
+ */
+const restoreFocus = (container, selector) => {
+    if (document.activeElement && document.activeElement !== document.body) {
+        // The user went on to something else while the page loaded.
+        return;
+    }
+    const control = container.querySelector(`${selector}:not(:disabled)`)
+        || container.querySelector('[data-page][aria-current="page"]');
+    if (control) {
+        control.focus();
+    }
+};
+
+/**
  * Load and render the current page of the table.
  *
+ * @param {string} [focus] The selector of the table's own control that asked for the page.
  * @returns {Promise}
  */
-const loadPage = async() => {
+const loadPage = async(focus = '') => {
     const container = document.querySelector(SELECTORS.container);
     if (!container) {
         return;
@@ -208,6 +231,9 @@ const loadPage = async() => {
         }
         state.page = result.page;
         Templates.replaceNodeContents(container, html, js);
+        if (focus) {
+            restoreFocus(container, focus);
+        }
         await updateCount(result, request);
     } catch (error) {
         if (request === tablerequest) {
@@ -233,7 +259,7 @@ const sortBy = (key) => {
         state.order = 'ASC';
     }
     state.page = 0;
-    loadPage();
+    loadPage(`[data-sort="${key}"]`);
 };
 
 /**
@@ -250,7 +276,10 @@ const onTableClick = (event) => {
     const pagebutton = event.target.closest('[data-page]');
     if (pagebutton && !pagebutton.disabled) {
         state.page = parseInt(pagebutton.dataset.page, 10) || 0;
-        loadPage();
+        // An arrow is found again by its side, since the page it opens changes with each load.
+        loadPage(pagebutton.dataset.pager
+            ? `[data-pager="${pagebutton.dataset.pager}"]`
+            : `[data-page="${state.page}"][aria-current]`);
     }
 };
 
@@ -346,12 +375,15 @@ const bindGroups = () => {
 };
 
 /**
- * Turn the download forms' menus into searchable ones.
+ * Turn the download forms' menus into searchable ones; a menu with more options than the page prints
+ * searches them on the server.
  */
 const enhanceMenus = () => {
     SELECTORS.menus.forEach((selector) => {
-        if (document.querySelector(selector)) {
-            Autocomplete.enhance(selector, false, false, '', false, true, '', true).catch(Notification.exception);
+        const menu = document.querySelector(selector);
+        if (menu) {
+            const source = menu.dataset.more ? MENU_SEARCH : false;
+            Autocomplete.enhance(selector, false, source, '', false, true, '', true).catch(Notification.exception);
         }
     });
 };

@@ -60,22 +60,35 @@ final class zip_tasks {
     /** @var int Seconds a status write waits for the row's lock. */
     public const LOCK_WAIT = 10;
 
+    /** @var int The most unfinished and ready downloads one user may have. */
+    public const MAX_OPEN = 10;
+
     /** @var int[] Row ids whose lock a test declares unavailable; always empty outside PHPUnit. */
     private static array $unavailablelocks = [];
 
     /**
      * Check a request, store it and queue its task.
      *
+     * The same request asked again while its first row is unfinished gets that row back; a ready one is
+     * not reused, since certificates issued after it was built are not in it. The look and the insert run
+     * under one lock per user, or two requests sent together would each find nothing.
+     *
+     * A session logged in as somebody inside a course is refused: the task runs from cron with that
+     * person's whole scope, not with the session's.
+     *
      * @param scope $scope Who is asking.
      * @param string $type One of {@see request::TYPES}.
      * @param filter $filter The request's filter.
      * @param repository|null $repository The repository to count with; null for the available sources.
-     * @return \stdClass The new row.
-     * @throws \moodle_exception As {@see request::check_zip()}, or `nocertificates`.
+     * @return \stdClass The row, with `reused` telling whether it was there already.
+     * @throws \moodle_exception As {@see request::check_zip()}, `nocertificates`, `loginas_nobackground`, or
+     *         `toomanytasks` for a user with {@see self::MAX_OPEN} unfinished or ready downloads.
      */
     public static function create(scope $scope, string $type, filter $filter, ?repository $repository = null): \stdClass {
-        global $DB;
-
+        $userid = $scope->get_user_id();
+        if (self::is_confined($userid)) {
+            throw new \moodle_exception('loginas_nobackground', 'block_download_certificates');
+        }
         request::check_zip($scope, $type, $filter);
         $repository = $repository ?? new repository();
         $total = $repository->count($scope, $filter);
@@ -83,11 +96,84 @@ final class zip_tasks {
             throw new \moodle_exception('nocertificates', 'block_download_certificates');
         }
 
+        $factory = \core\lock\lock_config::get_lock_factory('block_download_certificates');
+        $lock = $factory->get_lock('user_' . $userid, self::LOCK_WAIT);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout');
+        }
+        try {
+            $params = json_encode($filter->to_array());
+            $open = self::get_open($userid);
+            foreach ($open as $task) {
+                if ($task->status !== self::STATUS_READY && $task->type === $type && $task->params === $params) {
+                    $task->reused = true;
+                    return $task;
+                }
+            }
+            if (count($open) >= self::MAX_OPEN) {
+                throw new \moodle_exception('toomanytasks', 'block_download_certificates', '', self::MAX_OPEN);
+            }
+            return self::insert($userid, $type, $params, $total);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Whether a user is the one of a session logged in as them inside a course.
+     *
+     * Their background downloads hold certificates of every course, so such a session neither makes nor
+     * reaches one.
+     *
+     * @param int $userid The user.
+     * @return bool
+     */
+    private static function is_confined(int $userid): bool {
+        global $USER;
+
+        return $userid === (int) $USER->id && scope::loginas_course() !== null;
+    }
+
+    /**
+     * A user's unfinished and ready rows, newest first.
+     *
+     * @param int $userid The owner.
+     * @return \stdClass[]
+     */
+    private static function get_open(int $userid): array {
+        global $DB;
+
+        [$insql, $params] = $DB->get_in_or_equal(
+            [self::STATUS_PENDING, self::STATUS_PROCESSING, self::STATUS_READY],
+            SQL_PARAMS_NAMED,
+            'bdcstatus'
+        );
+        $params['bdcuserid'] = $userid;
+        return $DB->get_records_select(
+            self::TABLE,
+            "userid = :bdcuserid AND status {$insql}",
+            $params,
+            'timecreated DESC, id DESC'
+        );
+    }
+
+    /**
+     * Store a request and queue its task.
+     *
+     * @param int $userid The requester.
+     * @param string $type The request type.
+     * @param string $params The filter, as JSON.
+     * @param int $total The certificates the request holds.
+     * @return \stdClass The new row.
+     */
+    private static function insert(int $userid, string $type, string $params, int $total): \stdClass {
+        global $DB;
+
         $now = time();
         $record = (object) [
-            'userid' => $scope->get_user_id(),
+            'userid' => $userid,
             'type' => $type,
-            'params' => json_encode($filter->to_array()),
+            'params' => $params,
             'status' => self::STATUS_PENDING,
             'progress' => 0,
             'total' => $total,
@@ -103,6 +189,7 @@ final class zip_tasks {
         $task->set_custom_data((object) ['taskid' => $record->id]);
         \core\task\manager::queue_adhoc_task($task);
 
+        $record->reused = false;
         return $record;
     }
 
@@ -112,13 +199,14 @@ final class zip_tasks {
      * @param int $taskid The row id.
      * @param int $userid The user asking.
      * @return \stdClass
-     * @throws \moodle_exception `tasknotfound`, also for another user's row: task ids cannot be probed.
+     * @throws \moodle_exception `tasknotfound`, also for another user's row (task ids cannot be probed) and
+     *         for a session logged in as the owner inside a course.
      */
     public static function get_owned(int $taskid, int $userid): \stdClass {
         global $DB;
 
         $task = $DB->get_record(self::TABLE, ['id' => $taskid]);
-        if (!$task || (int) $task->userid !== $userid) {
+        if (!$task || (int) $task->userid !== $userid || self::is_confined($userid)) {
             throw new \moodle_exception('tasknotfound', 'block_download_certificates');
         }
         return $task;
@@ -156,23 +244,8 @@ final class zip_tasks {
      * @return array List of taskid, status, progress, total, type.
      */
     public static function get_pending(int $userid): array {
-        global $DB;
-
-        [$insql, $params] = $DB->get_in_or_equal(
-            [self::STATUS_PENDING, self::STATUS_PROCESSING, self::STATUS_READY],
-            SQL_PARAMS_NAMED,
-            'bdcstatus'
-        );
-        $params['bdcuserid'] = $userid;
-        $tasks = $DB->get_records_select(
-            self::TABLE,
-            "userid = :bdcuserid AND status {$insql}",
-            $params,
-            'timecreated DESC, id DESC'
-        );
-
         $result = [];
-        foreach ($tasks as $task) {
+        foreach (self::is_confined($userid) ? [] : self::get_open($userid) as $task) {
             $result[] = [
                 'taskid' => (int) $task->id,
                 'status' => (string) $task->status,

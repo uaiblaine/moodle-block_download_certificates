@@ -190,7 +190,7 @@ final class tool_certificate_test extends \advanced_testcase {
         $this->assertSame((int) $ina->id, $issue->issueid);
         $this->assertStringStartsWith('%PDF', $this->source->get_content($issue)->get_content());
 
-        $this->assert_refused($repository, $scope, 'tool_certificate', (int) $inb->id, 'accessdenied');
+        $this->assert_refused($repository, $scope, 'tool_certificate', (int) $inb->id, 'certificatenotfound');
         $this->assert_refused($repository, $scope, 'tool_certificate', (int) $inb->id + 1000, 'certificatenotfound');
         $this->assert_refused($repository, $scope, 'customcert', (int) $ina->id, 'certificatenotfound');
     }

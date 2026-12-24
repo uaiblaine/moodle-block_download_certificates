@@ -13,7 +13,7 @@ E-learningTouch/moodle-block_download_certificates (upstream 1.6.1), diverging f
 changes are ported by hand. This checkout is the **5.3 branch** (`main`, equal to `MOODLE_503_STABLE`, `$plugin->requires = 2026100500`,
 `$plugin->supported = [503, 503]`); the other versions live on their own `MOODLE_*_STABLE` branches.
 The Bootstrap 4 polyfill lives on the 4.5 branch only.
-The plugin is mounted on no stack yet: tests run through `mdl ci` runners.
+The plugin is mounted on the 5.x stacks at `blocks/download_certificates`.
 
 The adoption is staged; the audit and the stage plan are in `docs/fleet-audit-2026-10-21.md`.
 Read the stage you are working on there before editing.
@@ -96,6 +96,13 @@ See `moodle-dev/cloud/README.md`.
   queued it was authorised by a scope that may have changed.
 - A background ZIP lives in the directory of its own task id (`task_storage`); names built from
   course or user names collided between users upstream.
+- A "Log in as" started inside a course is confined to it by `scope::for_user()` and refused every
+  background download (`zip_tasks::is_confined()`): cron rebuilds the person's whole scope.
+- `zip_builder` writes every PDF beside the archive and never hands ZipArchive a string: it keeps strings
+  until the archive closes. `task_storage::write_progress()` notes the archive's signature before it
+  closes, so a batch whose offset was lost is not added twice.
+- A menu prints at most `menu::LIMIT` options; anything that offers options goes through `menu`.
+- Checks come before `request::release_session()`: a notice for the next page is lost after it.
 - Every status write of a task row runs under the core lock named after the row
   (`zip_tasks::with_row_lock()`): a conditional UPDATE cannot tell its caller whether it or a
   concurrent writer moved the row, because the DML layer reports no affected rows.

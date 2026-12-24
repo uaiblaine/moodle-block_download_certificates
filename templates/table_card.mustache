@@ -18,8 +18,8 @@
     @template block_download_certificates/table_card
 
     The certificates table of the manager and teacher pages. certificate_table.js fills the
-    container through the search web service and keeps the count in step; both announce their
-    changes.
+    container through the search web service and keeps the count in step. Only the count announces its
+    changes: a live container would read every row of the table after each search.
 
     Context variables required for this template:
     * total - The certificates in scope.
@@ -51,7 +51,7 @@
         {{> block_download_certificates/search_bar}}
     </div>
     <div class="card-body p-0">
-        <div id="cert-table-container" aria-live="polite">
+        <div id="cert-table-container">
             {{#hascertificates}}
             <div class="text-center py-4">
                 <i class="fa fa-spinner fa-spin fa-2x text-primary" aria-hidden="true"></i>

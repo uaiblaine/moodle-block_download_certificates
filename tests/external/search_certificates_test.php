@@ -161,4 +161,15 @@ final class search_certificates_test extends \advanced_testcase {
         $response = $this->call(['courseid' => (int) $courseb->id]);
         $this->assertSame(['CODEB'], array_column($response['data']['rows'], 'code'));
     }
+
+    /**
+     * The search takes no group: it would tell a teacher which of their students are in a group they are not
+     * shown. The same call without it is answered.
+     */
+    public function test_a_group_is_not_a_search_field(): void {
+        $this->setUser($this->manager());
+
+        $this->assertSame('invalidparameter', $this->error_of($this->call(['groupid' => 1])));
+        $this->assertNull($this->error_of($this->call(['courseid' => 1])));
+    }
 }

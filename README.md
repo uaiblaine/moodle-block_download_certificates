@@ -90,6 +90,13 @@ of the identity fields (`showuseridentity`) and the viewer must hold `moodle/sit
 in the system context (managers) or in every course of theirs (teachers). Otherwise the column is
 left out, and the search and the sort do not use it.
 
+Somebody logged in as another user from inside a course (core's *Log in as*) sees the certificates of that
+course alone, and cannot use background downloads.
+
+The managers' numbers in the block are kept for up to five minutes on sites with more than 30 certificates.
+A user may have ten background downloads unfinished or waiting; asking again for one that is still being
+prepared shows the same one.
+
 
 Scheduled and background tasks
 ------------------------------
@@ -121,7 +128,13 @@ or dates, as JSON), the status, the progress counters, the times and the reason 
 The privacy provider places these rows in the requesting user's context. A data request exports
 each row (type, filter, status, times and error), but not the archive, a temporary copy of
 certificates that the certificate plugins export to their own owners. A deletion request removes
-the user's rows and the task directory of each, archive included. The plugin writes no core row
+the user's rows and the task directory of each, archive included.
+
+A request for one user's certificates names that user in its filter, so it is that user's data too: their
+data request lists it, without saying who made it, and their deletion request removes its archive, clears
+the filter and marks the download as failed for its requester. A course, cohort or date request names
+nobody: its archive may hold a person's certificates until it is downloaded or a day passes, and a deletion
+request cannot find it. The plugin writes no core row
 under its own component (no group memberships, favourites or stored files) and stores no other
 personal data; the certificates themselves belong to `tool_certificate` and `mod_customcert`.
 
