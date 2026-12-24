@@ -53,8 +53,17 @@ class zip_builder {
      */
     private array $usednames = [];
 
-    /** @var string[] Temporary copies of stored files, read by ZipArchive only when it closes. */
+    /** @var string The prefix of the PDFs written beside the archive until it closes. */
+    private const PART_PREFIX = 'pdf_';
+
+    /** @var string[] The PDFs written beside the archive, read by ZipArchive only when it closes. */
     private array $tempfiles = [];
+
+    /** @var string The directory of the open archive. */
+    private string $directory = '';
+
+    /** @var int The size of `errors.txt` in the open archive, 0 without one. */
+    private int $errorssize = 0;
 
     /**
      * Constructor.
@@ -77,10 +86,18 @@ class zip_builder {
      * @param callable|null $progress Called with the number of references processed so far.
      * @param scope|null $scope When given, an issue outside it is skipped with an error line: a list
      *        frozen earlier is checked again as each issue is added.
+     * @param callable|null $beforeclose Called once every reference is in the open archive, with the
+     *        {@see self::get_signature()} the archive has if it is then written.
      * @return string[] The errors of this call, one line per failed issue.
      * @throws \moodle_exception When the archive cannot be opened or written.
      */
-    public function build(array $refs, string $zippath, ?callable $progress = null, ?scope $scope = null): array {
+    public function build(
+        array $refs,
+        string $zippath,
+        ?callable $progress = null,
+        ?scope $scope = null,
+        ?callable $beforeclose = null
+    ): array {
         $this->open($zippath);
         $errors = [];
         $processed = 0;
@@ -112,6 +129,9 @@ class zip_builder {
             if ($errors) {
                 $this->append_errors($errors);
             }
+            if ($beforeclose) {
+                $beforeclose($this->zip->numFiles . ':' . $this->errorssize);
+            }
         } finally {
             $this->close();
         }
@@ -119,7 +139,29 @@ class zip_builder {
     }
 
     /**
+     * What tells two states of an archive apart: its number of entries and the size of `errors.txt`.
+     *
+     * Every reference a build processes adds an entry or a line of `errors.txt`, so a build that was
+     * written always changes it.
+     *
+     * @param string $zippath The archive path.
+     * @return string Empty when there is no archive to read.
+     */
+    public static function get_signature(string $zippath): string {
+        $zip = new \ZipArchive();
+        if (!is_file($zippath) || $zip->open($zippath, \ZipArchive::RDONLY) !== true) {
+            return '';
+        }
+        $signature = $zip->numFiles . ':' . (int) ($zip->statName(self::ERRORS_ENTRY)['size'] ?? 0);
+        $zip->close();
+        return $signature;
+    }
+
+    /**
      * Open an archive, creating it when it does not exist.
+     *
+     * PDFs a run that was killed left beside the archive are removed: one run at a time writes an archive,
+     * in a directory of its own.
      *
      * @param string $zippath The archive path.
      * @throws \moodle_exception When the archive cannot be opened.
@@ -132,6 +174,11 @@ class zip_builder {
         $this->zip = $zip;
         $this->usednames = [];
         $this->tempfiles = [];
+        $this->directory = dirname($zippath);
+        foreach (glob($this->directory . '/' . self::PART_PREFIX . '*') ?: [] as $leftover) {
+            @unlink($leftover);
+        }
+        $this->errorssize = (int) ($zip->statName(self::ERRORS_ENTRY)['size'] ?? 0);
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $name = $zip->getNameIndex($i);
             if ($name !== false) {
@@ -143,8 +190,8 @@ class zip_builder {
     /**
      * Write one issue's PDF into the open archive.
      *
-     * A stored file is copied to a temporary file and added by path, so that its content is never
-     * held in memory; a generated PDF is added from its string.
+     * The PDF, stored or generated, is written beside the archive and added by path: ZipArchive holds a
+     * string it is given until the archive closes, which for a batch is every PDF at once.
      *
      * @param source $source The issue's source.
      * @param \stdClass $issue The issue in the shared shape.
@@ -160,17 +207,15 @@ class zip_builder {
         $content = $source->get_content($issue);
         $entry = $this->reserve_name($source->get_type(), $source->get_filename($issue));
 
-        if ($content instanceof \stored_file) {
-            $tempfile = $content->copy_content_to_temp('block_download_certificates/parts', 'pdf_');
-            if ($tempfile === false) {
-                throw new \moodle_exception('nopdf', 'block_download_certificates');
-            }
-            $this->tempfiles[] = $tempfile;
-            $added = $this->zip->addFile($tempfile, $entry);
-        } else {
-            $added = $this->zip->addFromString($entry, $content);
+        $tempfile = $this->directory . '/' . self::PART_PREFIX . count($this->tempfiles);
+        $this->tempfiles[] = $tempfile;
+        $written = $content instanceof \stored_file
+            ? $content->copy_content_to($tempfile)
+            : file_put_contents($tempfile, $content) === strlen($content);
+        if (!$written) {
+            throw new \moodle_exception('nopdf', 'block_download_certificates');
         }
-        if (!$added) {
+        if (!$this->zip->addFile($tempfile, $entry)) {
             throw new \moodle_exception('cannotcreatezipfile', 'block_download_certificates');
         }
         return $entry;
@@ -258,5 +303,6 @@ class zip_builder {
         if (!$this->zip->addFromString(self::ERRORS_ENTRY, $content, \ZipArchive::FL_OVERWRITE)) {
             throw new \moodle_exception('cannotcreatezipfile', 'block_download_certificates');
         }
+        $this->errorssize = strlen($content);
     }
 }

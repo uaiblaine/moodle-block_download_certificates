@@ -37,7 +37,7 @@ use core_external\external_value;
  * One page of the certificates the caller's scope reaches, for the manager and teacher pages.
  *
  * The filter fields only narrow: the scope built from the caller decides what may be seen. A cohort
- * is not among them, because a cohort narrows by membership the caller may not be allowed to list.
+ * and a group are not among them, because they narrow by membership the caller may not be allowed to list.
  *
  * @package   block_download_certificates
  * @copyright 2026 Anderson Blaine
@@ -54,7 +54,6 @@ class search_certificates extends external_api {
             'search' => new external_value(PARAM_TEXT, 'Text matched against owner, course, template and code', VALUE_DEFAULT, ''),
             'courseid' => new external_value(PARAM_INT, 'Keep this course only; 0 for any', VALUE_DEFAULT, 0),
             'userid' => new external_value(PARAM_INT, 'Keep this owner only; 0 for any', VALUE_DEFAULT, 0),
-            'groupid' => new external_value(PARAM_INT, 'Keep the members of this group only; 0 for any', VALUE_DEFAULT, 0),
             'datefrom' => new external_value(PARAM_INT, 'Issued at or after this time; 0 for open', VALUE_DEFAULT, 0),
             'dateto' => new external_value(PARAM_INT, 'Issued before this time; 0 for open', VALUE_DEFAULT, 0),
             'sort' => new external_value(PARAM_ALPHANUMEXT, 'Sort key', VALUE_DEFAULT, 'timecreated'),
@@ -70,7 +69,6 @@ class search_certificates extends external_api {
      * @param string $search Text matched against owner, course, template and code.
      * @param int $courseid Keep this course only.
      * @param int $userid Keep this owner only.
-     * @param int $groupid Keep the members of this group only.
      * @param int $datefrom Issued at or after this time.
      * @param int $dateto Issued before this time.
      * @param string $sort The sort key.
@@ -84,7 +82,6 @@ class search_certificates extends external_api {
         string $search = '',
         int $courseid = 0,
         int $userid = 0,
-        int $groupid = 0,
         int $datefrom = 0,
         int $dateto = 0,
         string $sort = 'timecreated',
@@ -98,7 +95,6 @@ class search_certificates extends external_api {
             'search' => $search,
             'courseid' => $courseid,
             'userid' => $userid,
-            'groupid' => $groupid,
             'datefrom' => $datefrom,
             'dateto' => $dateto,
             'sort' => $sort,
@@ -116,7 +112,6 @@ class search_certificates extends external_api {
         $filter = new filter(
             courseid: $params['courseid'],
             userid: $params['userid'],
-            groupid: $params['groupid'],
             datefrom: $params['datefrom'],
             dateto: $params['dateto'],
             search: $params['search']
@@ -152,6 +147,7 @@ class search_certificates extends external_api {
                     'timecreated' => new external_value(PARAM_INT, 'Issue time'),
                     'datecreated' => new external_value(PARAM_TEXT, 'Issue time, formatted for the user'),
                     'downloadurl' => new external_value(PARAM_URL, 'Single download, without session key'),
+                    'downloadlabel' => new external_value(PARAM_TEXT, 'What the download link gets: certificate and owner'),
                 ])
             ),
             'total' => new external_value(PARAM_INT, 'Rows matching, across pages'),

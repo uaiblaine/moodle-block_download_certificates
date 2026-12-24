@@ -212,9 +212,9 @@ final class generate_zip_test extends \advanced_testcase {
         issue_factory::tool_certificate_issue($this->blanktemplate, (int) $student->id, (int) $course->id, 1000, 'CODE1');
         $filter = new filter(courseid: (int) $course->id);
         $control = (int) zip_tasks::create(scope::for_user((int) $teacher->id), 'course', $filter)->id;
-        $taskid = (int) zip_tasks::create(scope::for_user((int) $teacher->id), 'course', $filter)->id;
-
         $this->assertSame(zip_tasks::STATUS_READY, $this->run_batch($control)->status);
+        // The same request again, once the first is finished.
+        $taskid = (int) zip_tasks::create(scope::for_user((int) $teacher->id), 'course', $filter)->id;
 
         $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher']);
         assign_capability(
@@ -298,7 +298,6 @@ final class generate_zip_test extends \advanced_testcase {
         issue_factory::tool_certificate_issue($template, (int) $grace->id, (int) $course->id, 1003, 'GRACE1');
         $filter = new filter(courseid: (int) $course->id);
         $control = (int) zip_tasks::create(scope::for_user((int) $teacher->id), 'course', $filter)->id;
-        $taskid = (int) zip_tasks::create(scope::for_user((int) $teacher->id), 'course', $filter)->id;
         $gracefile = 'tool_certificate/' . clean_filename('Grace Hopper_Gold_GRACE1.pdf');
 
         $this->assertSame(zip_tasks::STATUS_PROCESSING, $this->run_batch($control)->status);
@@ -308,6 +307,8 @@ final class generate_zip_test extends \advanced_testcase {
         $this->assertContains($gracefile, $entries);
         $this->assertNotContains(zip_builder::ERRORS_ENTRY, $entries);
 
+        // The same request again, once the first is finished.
+        $taskid = (int) zip_tasks::create(scope::for_user((int) $teacher->id), 'course', $filter)->id;
         $this->assertSame(zip_tasks::STATUS_PROCESSING, $this->run_batch($taskid)->status);
         groups_remove_member($group->id, $grace->id);
         $row = $this->run_batch($taskid);
@@ -420,7 +421,6 @@ final class generate_zip_test extends \advanced_testcase {
         $owner = $this->getDataGenerator()->create_user();
         issue_factory::tool_certificate_issue($this->blanktemplate, (int) $owner->id, 0, 1000, 'CODE1');
         $cleaned = (int) zip_tasks::create(scope::for_user((int) $manager->id), 'all', new filter())->id;
-        $running = (int) zip_tasks::create(scope::for_user((int) $manager->id), 'all', new filter())->id;
 
         $row = $this->run_batch($cleaned, function () use ($DB, $cleaned): void {
             $DB->set_field(zip_tasks::TABLE, 'status', zip_tasks::STATUS_FAILED, ['id' => $cleaned]);
@@ -430,11 +430,71 @@ final class generate_zip_test extends \advanced_testcase {
         $this->assertSame(zip_tasks::STATUS_FAILED, $row->status);
         $this->assertSame('taskerror_timeout', $row->error);
 
+        $running = (int) zip_tasks::create(scope::for_user((int) $manager->id), 'all', new filter())->id;
         $row = $this->run_batch($running, function (): void {
             throw new \RuntimeException('boom');
         });
         $this->assertSame(zip_tasks::STATUS_FAILED, $row->status);
         $this->assertSame('taskerror_unexpected', $row->error);
         $this->assertDirectoryDoesNotExist(task_storage::get_directory($running));
+    }
+
+    /**
+     * A run whose archive was written and whose offset was not is not repeated: the next run goes on from
+     * the archive, the last batch included, and each certificate is in it once.
+     */
+    public function test_a_batch_written_without_its_offset_is_not_added_again(): void {
+        $manager = $this->manager();
+        $owner = $this->getDataGenerator()->create_user(['firstname' => 'Ada', 'lastname' => 'Lovelace']);
+        $template = issue_factory::tool_certificate_template('Gold', true)->get_id();
+        // The third issue has no PDF: its line in errors.txt must not be repeated either.
+        for ($i = 1; $i <= 5; $i++) {
+            $templateid = $i === 3 ? $this->blanktemplate : $template;
+            issue_factory::tool_certificate_issue($templateid, (int) $owner->id, 0, 1000 + $i, 'CODE' . $i);
+        }
+        $taskid = (int) zip_tasks::create(scope::for_user((int) $manager->id), 'all', new filter())->id;
+        $this->assertSame(2, (int) $this->run_batch($taskid)->batchoffset);
+
+        // The second batch and then the last one lose the write that follows their archive.
+        foreach ([4, 5] as $expected) {
+            zip_tasks::set_unavailable_locks([$taskid]);
+            $this->assertSame(2, (int) $this->run_batch($taskid)->batchoffset);
+            $this->assertSame($expected, task_storage::read_progress($taskid));
+            zip_tasks::set_unavailable_locks([]);
+        }
+
+        $row = $this->run_batch($taskid);
+        $this->assertSame(zip_tasks::STATUS_READY, $row->status);
+        $this->assertSame(5, (int) $row->batchoffset);
+        $zippath = task_storage::get_zip_path($taskid);
+        $expected = [zip_builder::ERRORS_ENTRY];
+        foreach ([1, 2, 4, 5] as $i) {
+            $expected[] = 'tool_certificate/' . clean_filename('Ada Lovelace_Gold_CODE' . $i . '.pdf');
+        }
+        $this->assertEqualsCanonicalizing($expected, $this->entries($zippath));
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($zippath));
+        $this->assertCount(1, explode("\n", trim($zip->getFromName(zip_builder::ERRORS_ENTRY))));
+        $zip->close();
+    }
+
+    /**
+     * A batch that was announced and never written is built again.
+     */
+    public function test_a_batch_announced_and_not_written_is_built(): void {
+        $manager = $this->manager();
+        $owner = $this->getDataGenerator()->create_user();
+        $template = issue_factory::tool_certificate_template('Gold', true)->get_id();
+        for ($i = 1; $i <= 3; $i++) {
+            issue_factory::tool_certificate_issue($template, (int) $owner->id, 0, 1000 + $i, 'CODE' . $i);
+        }
+        $taskid = (int) zip_tasks::create(scope::for_user((int) $manager->id), 'all', new filter())->id;
+        $this->run_batch($taskid);
+        // The archive has two entries: a run killed before it closed the third left this note.
+        task_storage::write_progress($taskid, 3, '3:0');
+
+        $this->assertSame(0, task_storage::read_progress($taskid));
+        $this->assertSame(zip_tasks::STATUS_READY, $this->run_batch($taskid)->status);
+        $this->assertCount(3, $this->entries(task_storage::get_zip_path($taskid)));
     }
 }

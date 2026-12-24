@@ -477,4 +477,107 @@ final class zip_tasks_test extends \advanced_testcase {
 
         $this->assertEqualsCanonicalizing([$pending, $ready], array_column(zip_tasks::get_pending($owner), 'taskid'));
     }
+
+    /**
+     * A site with a manager and the certificates of two owners.
+     *
+     * @return array [scope $manager, int $ada, int $bob]
+     */
+    private function create_owners(): array {
+        if (!(new tool_certificate())->is_available()) {
+            $this->markTestSkipped('tool_certificate is not installed.');
+        }
+        $gen = $this->getDataGenerator();
+        $manager = $gen->create_user();
+        $gen->role_assign('manager', $manager->id);
+        $template = issue_factory::tool_certificate_template('Gold')->get_id();
+        $owners = [];
+        foreach (['ADA', 'BOB'] as $code) {
+            $owners[$code] = (int) $gen->create_user()->id;
+            issue_factory::tool_certificate_issue($template, $owners[$code], 0, 1000, $code);
+        }
+        return [scope::for_user((int) $manager->id), $owners['ADA'], $owners['BOB']];
+    }
+
+    /**
+     * The same request asked again while the first is unfinished gets the same row and queues nothing; a
+     * different one, and the same one once the first is ready, get a row of their own.
+     */
+    public function test_an_unfinished_request_is_not_repeated(): void {
+        global $DB;
+
+        [$scope, $ada, $bob] = $this->create_owners();
+        $first = zip_tasks::create($scope, 'user', new filter(userid: $ada));
+        $this->assertFalse($first->reused);
+
+        foreach ([zip_tasks::STATUS_PENDING, zip_tasks::STATUS_PROCESSING] as $status) {
+            $DB->set_field(zip_tasks::TABLE, 'status', $status, ['id' => $first->id]);
+            $again = zip_tasks::create($scope, 'user', new filter(userid: $ada));
+            $this->assertTrue($again->reused, $status);
+            $this->assertEquals($first->id, $again->id, $status);
+        }
+        $this->assertCount(1, \core\task\manager::get_adhoc_tasks(generate_zip::class));
+
+        $this->assertFalse(zip_tasks::create($scope, 'user', new filter(userid: $bob))->reused);
+        // The same request of another user is theirs.
+        $this->assertFalse(zip_tasks::create(scope::for_user($ada), 'user', new filter(userid: $ada))->reused);
+        $DB->set_field(zip_tasks::TABLE, 'status', zip_tasks::STATUS_READY, ['id' => $first->id]);
+        $this->assertFalse(zip_tasks::create($scope, 'user', new filter(userid: $ada))->reused);
+        $this->assertCount(4, \core\task\manager::get_adhoc_tasks(generate_zip::class));
+    }
+
+    /**
+     * A user with the most open downloads is refused another, ready ones included; one that was handed
+     * over makes room.
+     */
+    public function test_open_downloads_are_capped_per_user(): void {
+        global $DB;
+
+        [$scope, $ada] = $this->create_owners();
+        $userid = $scope->get_user_id();
+        $ids = [];
+        for ($i = 1; $i <= zip_tasks::MAX_OPEN; $i++) {
+            $ids[] = $this->add_task($userid, $i % 2 ? zip_tasks::STATUS_READY : zip_tasks::STATUS_PENDING, 100 + $i);
+        }
+        $create = fn() => zip_tasks::create($scope, 'user', new filter(userid: $ada));
+
+        $this->assertSame('toomanytasks', $this->error_of($create));
+        $this->assertSame(zip_tasks::MAX_OPEN, $DB->count_records(zip_tasks::TABLE));
+        $this->assertCount(0, \core\task\manager::get_adhoc_tasks(generate_zip::class));
+
+        zip_tasks::expire($ids[0]);
+        $this->assertNull($this->error_of($create));
+    }
+
+    /**
+     * Logged in as somebody inside a course, no background download is made and none of theirs is
+     * reached; the person's own session does both.
+     */
+    public function test_a_course_login_as_reaches_no_background_download(): void {
+        global $DB;
+
+        [, $ada] = $this->create_owners();
+        $gen = $this->getDataGenerator();
+        $course = $gen->create_course();
+        $gen->enrol_user($ada, $course->id, 'student');
+        $issue = $DB->get_record('tool_certificate_issues', ['code' => 'ADA']);
+        $DB->set_field('tool_certificate_issues', 'courseid', $course->id, ['id' => $issue->id]);
+        $ready = $this->add_task($ada, zip_tasks::STATUS_READY);
+        $create = fn() => zip_tasks::create(scope::for_user($ada), 'user', new filter(userid: $ada));
+
+        $this->setAdminUser();
+        \core\session\manager::loginas($ada, \context_course::instance($course->id));
+        // The certificate of this course is in the session's scope: what is refused is the background.
+        $this->assertSame(1, (new repository())->count(scope::for_user($ada), new filter(userid: $ada)));
+        $this->assertSame('loginas_nobackground', $this->error_of($create));
+        $this->assertSame([], zip_tasks::get_pending($ada));
+        $this->assertSame('tasknotfound', $this->error_of(fn() => zip_tasks::get_status($ready, $ada)));
+        $this->assertSame('tasknotfound', $this->error_of(fn() => zip_tasks::claim_download($ready, $ada)));
+        $this->assertSame(1, $DB->count_records(zip_tasks::TABLE));
+
+        $this->setUser($ada);
+        $this->assertSame([$ready], array_column(zip_tasks::get_pending($ada), 'taskid'));
+        $this->assertNull($this->error_of(fn() => zip_tasks::get_status($ready, $ada)));
+        $this->assertNull($this->error_of($create));
+    }
 }

@@ -64,3 +64,11 @@ Feature: The certificate pages list what the viewer's scope reaches
     When I visit "/blocks/download_certificates/index_teacher.php"
     Then I should see "Alpha Award"
     And I should not see "Beta Badge"
+
+  @javascript
+  Scenario: Sorting the table keeps the keyboard focus on the sorted column
+    Given I log in as "manager1"
+    And I visit "/blocks/download_certificates/index.php"
+    And I should see "Alpha Award"
+    When I click on "Course" "button" in the ".block-download-certificates-table" "css_element"
+    Then the focused element is "[data-sort='coursename']" "css_element"

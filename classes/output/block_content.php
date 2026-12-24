@@ -24,6 +24,7 @@
 
 namespace block_download_certificates\output;
 
+use block_download_certificates\local\download;
 use block_download_certificates\local\filter;
 use block_download_certificates\local\repository;
 use block_download_certificates\local\scope;
@@ -173,14 +174,13 @@ final class block_content implements \renderable, \templatable {
      * @return array heading, stats (value, label), manageurl, zip (a {@see zip_form} context or false).
      */
     private function manager_section(): array {
-        $total = $this->repository->count($this->scope, new filter());
-        $recent = $this->repository->count($this->scope, new filter(datefrom: time() - 7 * DAYSECS));
         $courseid = $this->scope->get_course_id();
+        ['total' => $total, 'recent' => $recent, 'courses' => $courses] = $this->get_manager_numbers();
 
         $stats = [['value' => $total, 'label' => get_string('total', 'block_download_certificates')]];
         if ($courseid === null) {
             $stats[] = [
-                'value' => count($this->repository->get_courses($this->scope)),
+                'value' => $courses,
                 'label' => get_string('courses', 'block_download_certificates'),
             ];
         }
@@ -217,6 +217,28 @@ final class block_content implements \renderable, \templatable {
             'manageurl' => (new \moodle_url('/blocks/download_certificates/index.php'))->out(false),
             'zip' => $zip,
         ];
+    }
+
+    /**
+     * The manager's numbers, from the cache when a manager saw them in the last few minutes.
+     *
+     * A total the request may build at once is never kept: it decides whether "download all" goes to the
+     * background, and an old low total would send a request that has grown to the page, which refuses it.
+     * Counting that few certificates costs little.
+     *
+     * @return array total, recent and courses, as {@see repository::get_summary()}.
+     */
+    private function get_manager_numbers(): array {
+        $cache = \core_cache\cache::make('block_download_certificates', 'managersummary');
+        $key = 'course_' . (int) $this->scope->get_course_id();
+        $numbers = $cache->get($key);
+        if ($numbers === false) {
+            $numbers = $this->repository->get_summary($this->scope, time() - 7 * DAYSECS);
+            if ($numbers['total'] > download::SYNC_LIMIT) {
+                $cache->set($key, $numbers);
+            }
+        }
+        return $numbers;
     }
 
     /**

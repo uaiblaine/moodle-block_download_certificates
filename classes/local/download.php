@@ -50,7 +50,19 @@ final class download {
      */
     public static function build_zip(scope $scope, filter $filter, ?repository $repository = null): array {
         $repository = $repository ?? new repository();
+        self::check_size($scope, $filter, $repository);
+        return self::write_zip($scope, $filter, $repository);
+    }
 
+    /**
+     * Refuse a selection a request may not build a ZIP of.
+     *
+     * @param scope $scope Who is asking.
+     * @param filter $filter What to keep.
+     * @param repository $repository The repository to read from.
+     * @throws \moodle_exception `nocertificates` or `toomanyforsync`, as {@see self::build_zip()}.
+     */
+    private static function check_size(scope $scope, filter $filter, repository $repository): void {
         $count = $repository->count($scope, $filter);
         if ($count === 0) {
             throw new \moodle_exception('nocertificates', 'block_download_certificates');
@@ -63,7 +75,18 @@ final class download {
                 (object) ['count' => $count, 'limit' => self::SYNC_LIMIT]
             );
         }
+    }
 
+    /**
+     * Write the ZIP of a selection {@see self::check_size()} accepted.
+     *
+     * @param scope $scope Who is asking.
+     * @param filter $filter What to keep.
+     * @param repository $repository The repository to read from.
+     * @return array [string $zippath, string[] $errors]
+     * @throws \moodle_exception `cannotcreatezipfile` when no archive could be written.
+     */
+    private static function write_zip(scope $scope, filter $filter, repository $repository): array {
         $zippath = make_request_directory() . '/certificates.zip';
         $builder = new zip_builder($repository->get_sources());
         $errors = $builder->build($repository->list_issue_refs($scope, $filter), $zippath);
@@ -85,7 +108,10 @@ final class download {
         global $CFG;
         require_once($CFG->libdir . '/filelib.php');
 
-        [$zippath] = self::build_zip($scope, $filter);
+        $repository = new repository();
+        self::check_size($scope, $filter, $repository);
+        request::release_session();
+        [$zippath] = self::write_zip($scope, $filter, $repository);
         send_temp_file($zippath, clean_filename($filename));
     }
 
@@ -95,7 +121,7 @@ final class download {
      * @param scope $scope Who is asking.
      * @param string $type The source type.
      * @param int $issueid The id in the source's issue table.
-     * @throws \moodle_exception `certificatenotfound`, `accessdenied` or `nopdf`.
+     * @throws \moodle_exception `certificatenotfound` or `nopdf`.
      */
     public static function send_single(scope $scope, string $type, int $issueid): void {
         global $CFG;
@@ -104,6 +130,7 @@ final class download {
         $repository = new repository();
         $issue = $repository->get_issue_for_download($scope, $type, $issueid);
         $source = $repository->get_sources()[$type];
+        request::release_session();
         $content = $source->get_content($issue);
         $filename = $source->get_filename($issue);
 

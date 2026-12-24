@@ -203,7 +203,7 @@ final class customcert_test extends \advanced_testcase {
             $repository->get_issue_for_download($scope, 'customcert', $inb);
             $this->fail('No exception for an issue outside the scope.');
         } catch (\moodle_exception $e) {
-            $this->assertSame('accessdenied', $e->errorcode);
+            $this->assertSame('certificatenotfound', $e->errorcode);
         }
     }
 

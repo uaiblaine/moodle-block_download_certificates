@@ -26,7 +26,7 @@ namespace block_download_certificates\local;
 
 /**
  * The directory of one background download task, named after its task id, and what it holds: the
- * frozen list of issue references and the ZIP.
+ * frozen list of issue references, how far the archive has come, and the ZIP.
  *
  * A directory per task id keeps two tasks from ever writing or deleting each other's archive, which
  * names built from a course or user name did.
@@ -41,6 +41,9 @@ final class task_storage {
 
     /** @var string The frozen list of issue references. */
     private const REFS_FILE = 'refs.json';
+
+    /** @var string How many references the archive holds. */
+    private const PROGRESS_FILE = 'progress.json';
 
     /** @var string The archive. */
     private const ZIP_FILE = 'certificates.zip';
@@ -93,10 +96,53 @@ final class task_storage {
         foreach ($refs as $ref) {
             $clean[] = [(string) ($ref[0] ?? ''), (int) ($ref[1] ?? 0)];
         }
-        $path = self::make_directory($taskid) . '/' . self::REFS_FILE;
+        self::write_json($taskid, self::REFS_FILE, $clean);
+    }
+
+    /**
+     * Note how many references the archive will hold once it is written.
+     *
+     * Written just before the archive, with the signature the archive then has: the row's own offset is
+     * written after it, and a run can end between the two.
+     *
+     * @param int $taskid The id of the task row.
+     * @param int $offset The references processed, this batch included.
+     * @param string $signature The archive's {@see zip_builder::get_signature()} after this batch.
+     * @throws \moodle_exception When the file cannot be written.
+     */
+    public static function write_progress(int $taskid, int $offset, string $signature): void {
+        self::write_json($taskid, self::PROGRESS_FILE, ['offset' => $offset, 'signature' => $signature]);
+    }
+
+    /**
+     * How many references the archive holds, as far as the note of its last batch tells.
+     *
+     * @param int $taskid The id of the task row.
+     * @return int 0 when there is no note, or when the batch it announced was never written.
+     */
+    public static function read_progress(int $taskid): int {
+        $path = self::get_directory($taskid) . '/' . self::PROGRESS_FILE;
+        $data = is_readable($path) ? json_decode((string) file_get_contents($path), true) : null;
+        if (!is_array($data) || !is_int($data['offset'] ?? null) || !is_string($data['signature'] ?? null)) {
+            return 0;
+        }
+        $signature = zip_builder::get_signature(self::get_directory($taskid) . '/' . self::ZIP_FILE);
+        return $signature !== '' && $signature === $data['signature'] ? $data['offset'] : 0;
+    }
+
+    /**
+     * Write a JSON file of the task's directory beside its final name, then rename it.
+     *
+     * @param int $taskid The id of the task row.
+     * @param string $file The file name.
+     * @param array $data What to write.
+     * @throws \moodle_exception When the file cannot be written.
+     */
+    private static function write_json(int $taskid, string $file, array $data): void {
+        $path = self::make_directory($taskid) . '/' . $file;
         $temppath = $path . '.part';
         if (
-            file_put_contents($temppath, json_encode($clean)) === false
+            file_put_contents($temppath, json_encode($data)) === false
             || !rename($temppath, $path)
         ) {
             @unlink($temppath);

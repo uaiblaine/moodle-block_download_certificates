@@ -244,4 +244,27 @@ final class create_task_test extends \advanced_testcase {
         $this->assertNull($this->error_of($response));
         $this->assertSame(1, $response['data']['total']);
     }
+
+    /**
+     * Asking again for a download that is still being prepared answers with the same task, and logs one
+     * request.
+     */
+    public function test_a_repeated_request_is_logged_once(): void {
+        global $DB;
+
+        $this->require_tool_certificate();
+        $learner = $this->getDataGenerator()->create_user();
+        $template = issue_factory::tool_certificate_template('Gold')->get_id();
+        issue_factory::tool_certificate_issue($template, (int) $learner->id, 0, 1000, 'MINE');
+        $this->setUser($learner);
+        $args = ['type' => 'user', 'userid' => (int) $learner->id];
+
+        [$first, $events] = $this->call_with_events($args);
+        $this->assertCount(1, $events);
+        [$second, $events] = $this->call_with_events($args);
+        $this->assertNull($this->error_of($second));
+        $this->assertSame($first['data'], $second['data']);
+        $this->assertSame([], $events);
+        $this->assertSame(1, $DB->count_records(zip_tasks::TABLE));
+    }
 }
